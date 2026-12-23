@@ -29,6 +29,9 @@ _LOGGER = logging.getLogger(__name__)
 # so a backend that ignores ``offset`` cannot keep the loop running.
 _TASK_PAGE_SIZE = 200
 _TASK_MAX_PAGES = 10
+# Budget per page read. The task coordinator sets no budget around the whole
+# paged read, so each page is bounded on its own.
+_TASK_PAGE_TIMEOUT = ClientTimeout(total=10)
 
 
 def _without_suggestions(tasks: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -60,6 +63,19 @@ class KamerplanterNotFoundError(KamerplanterConnectionError):
     keep treating a 404 as a (recoverable) connection-class error, while
     callers that care about the distinction can catch it specifically.
     """
+
+
+def _require_task_list(payload: Any) -> list[dict[str, Any]]:
+    """Return ``payload`` if it is a list, else raise a connection error.
+
+    ``_request`` answers ``None`` for an unfollowed redirect or a non-JSON
+    body; reporting "no tasks" for that would be a wrong answer.
+    """
+    if not isinstance(payload, list):
+        raise KamerplanterConnectionError(
+            "Unexpected response for a task list from Kamerplanter"
+        )
+    return payload
 
 
 @dataclass
@@ -386,16 +402,18 @@ class KamerplanterApi:
                     "limit": _TASK_PAGE_SIZE,
                     "offset": page_index * _TASK_PAGE_SIZE,
                 },
+                timeout=_TASK_PAGE_TIMEOUT,
             )
-            if not isinstance(page, list):
-                # e.g. an unfollowed redirect or a non-JSON body; reporting
-                # "no open tasks" for that would be a wrong answer.
-                raise KamerplanterConnectionError(
-                    "Unexpected response for the task list from Kamerplanter"
-                )
+            page = _require_task_list(page)
             tasks.extend(page)
             if len(page) < _TASK_PAGE_SIZE:
                 break
+        else:
+            _LOGGER.warning(
+                "Kamerplanter returned more than %d pending tasks; "
+                "the task list is truncated",
+                _TASK_MAX_PAGES * _TASK_PAGE_SIZE,
+            )
         # The collection can change between two page reads; a task that
         # shifted onto the next page must not appear twice.
         unique = {task.get("key", id(task)): task for task in tasks}
@@ -450,7 +468,7 @@ class KamerplanterApi:
     async def async_get_overdue_tasks(self) -> list[dict[str, Any]]:
         """Fetch overdue tasks."""
         tasks = await self._request("GET", f"{self._tenant_prefix}/tasks/overdue")
-        return _without_suggestions(tasks)
+        return _without_suggestions(_require_task_list(tasks))
 
     async def async_start_task(self, task_key: str) -> dict[str, Any]:
         """Mark a task as started via the start endpoint."""

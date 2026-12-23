@@ -375,3 +375,41 @@ async def test_pending_tasks_rejects_non_list_response() -> None:
 
     with pytest.raises(KamerplanterConnectionError):
         await api.async_get_pending_tasks()
+
+
+@pytest.mark.asyncio
+async def test_overdue_tasks_rejects_non_list_response() -> None:
+    """A non-list body is an error for the overdue list as well."""
+    session = _make_session()
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    with pytest.raises(KamerplanterConnectionError):
+        await api.async_get_overdue_tasks()
+
+
+@pytest.mark.asyncio
+async def test_pending_tasks_bounds_each_page_read() -> None:
+    """Every page read carries its own 10 s budget."""
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    response.json = AsyncMock(return_value=[])
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    await api.async_get_pending_tasks()
+
+    assert session.request.call_args.kwargs["timeout"] == ClientTimeout(total=10)
+
+
+@pytest.mark.asyncio
+async def test_pending_tasks_warns_when_truncated(caplog) -> None:
+    """Hitting the page bound with a full last page is logged, not silent."""
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    response.json = AsyncMock(return_value=[{"key": f"k{i}"} for i in range(200)])
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    with caplog.at_level("WARNING"):
+        await api.async_get_pending_tasks()
+
+    assert session.request.call_count == 10
+    assert "truncated" in caplog.text

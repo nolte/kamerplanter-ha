@@ -659,12 +659,12 @@ class KamerplanterTaskCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
         try:
-            # The pending list is read page by page, so it gets a wider
-            # budget than a single request.
-            async with asyncio.timeout(30):
-                tasks = await self.api.async_get_pending_tasks()
+            # The pending list is read page by page and bounds each page
+            # read itself, so only the annotation runs under a budget here.
+            tasks = await self.api.async_get_pending_tasks()
+            async with asyncio.timeout(10):
                 await _annotate_tasks(self.api, tasks)
-                return tasks
+            return tasks
         except TimeoutError as err:
             raise UpdateFailed("API request timed out") from err
         except KamerplanterAuthError as err:
