@@ -25,6 +25,25 @@ DEFAULT_API_PATH = "/api"
 _LOGGER = logging.getLogger(__name__)
 
 
+# Backend page-size maximum for list routes, and an upper bound on pages read
+# so a backend that ignores ``offset`` cannot keep the loop running.
+_TASK_PAGE_SIZE = 200
+_TASK_MAX_PAGES = 10
+# Budget per page read. The task coordinator sets no budget around the whole
+# paged read, so each page is bounded on its own.
+_TASK_PAGE_TIMEOUT = ClientTimeout(total=10)
+
+
+def _without_suggestions(tasks: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Drop tasks the backend merely proposes (``suggested``).
+
+    A suggestion stays ``pending`` until the user accepts or dismisses it in
+    Kamerplanter; it is not yet work to do, so it must not count as an open
+    or overdue task in Home Assistant.
+    """
+    return [task for task in tasks or [] if not task.get("suggested")]
+
+
 class KamerplanterApiError(Exception):
     """Base exception for API errors."""
 
@@ -44,6 +63,19 @@ class KamerplanterNotFoundError(KamerplanterConnectionError):
     keep treating a 404 as a (recoverable) connection-class error, while
     callers that care about the distinction can catch it specifically.
     """
+
+
+def _require_task_list(payload: Any) -> list[dict[str, Any]]:
+    """Return ``payload`` if it is a list, else raise a connection error.
+
+    ``_request`` answers ``None`` for an unfollowed redirect or a non-JSON
+    body; reporting "no tasks" for that would be a wrong answer.
+    """
+    if not isinstance(payload, list):
+        raise KamerplanterConnectionError(
+            "Unexpected response for a task list from Kamerplanter"
+        )
+    return payload
 
 
 @dataclass
@@ -77,6 +109,12 @@ class KamerplanterApi:
         headers: dict[str, str] = {"Accept": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
+        if self.tenant_slug:
+            # The backend's global plant-keyed routes (phase history, care
+            # profile/history) carry no tenant in the path and resolve it from
+            # this header. A service account has no personal-tenant fallback,
+            # so without it those routes answer 404.
+            headers["X-Active-Tenant"] = self.tenant_slug
         return headers
 
     @property
@@ -135,7 +173,7 @@ class KamerplanterApi:
 
     async def async_get_tenants(self) -> list[dict[str, Any]]:
         """Fetch tenants for the authenticated user."""
-        return await self._request("GET", f"{self.api_path}/v1/tenants/")
+        return await self._request("GET", f"{self.api_path}/v1/tenants")
 
     async def async_get_plants(self) -> list[dict[str, Any]]:
         """Fetch all plant instances."""
@@ -351,9 +389,35 @@ class KamerplanterApi:
 
     async def async_get_pending_tasks(self) -> list[dict[str, Any]]:
         """Fetch pending tasks."""
-        return await self._request(
-            "GET", f"{self._tenant_prefix}/tasks", params={"status": "pending"}
-        )
+        # Page through the whole collection before filtering: the backend
+        # caps a page (default 50), so suggestions would otherwise take the
+        # places of real tasks in the single page read.
+        tasks: list[dict[str, Any]] = []
+        for page_index in range(_TASK_MAX_PAGES):
+            page = await self._request(
+                "GET",
+                f"{self._tenant_prefix}/tasks",
+                params={
+                    "status": "pending",
+                    "limit": _TASK_PAGE_SIZE,
+                    "offset": page_index * _TASK_PAGE_SIZE,
+                },
+                timeout=_TASK_PAGE_TIMEOUT,
+            )
+            page = _require_task_list(page)
+            tasks.extend(page)
+            if len(page) < _TASK_PAGE_SIZE:
+                break
+        else:
+            _LOGGER.warning(
+                "Kamerplanter returned more than %d pending tasks; "
+                "the task list is truncated",
+                _TASK_MAX_PAGES * _TASK_PAGE_SIZE,
+            )
+        # The collection can change between two page reads; a task that
+        # shifted onto the next page must not appear twice.
+        unique = {task.get("key", id(task)): task for task in tasks}
+        return _without_suggestions(list(unique.values()))
 
     async def async_get_runs_by_location(
         self, location_key: str
@@ -403,7 +467,8 @@ class KamerplanterApi:
 
     async def async_get_overdue_tasks(self) -> list[dict[str, Any]]:
         """Fetch overdue tasks."""
-        return await self._request("GET", f"{self._tenant_prefix}/tasks/overdue")
+        tasks = await self._request("GET", f"{self._tenant_prefix}/tasks/overdue")
+        return _without_suggestions(_require_task_list(tasks))
 
     async def async_start_task(self, task_key: str) -> dict[str, Any]:
         """Mark a task as started via the start endpoint."""
@@ -526,7 +591,7 @@ class KamerplanterApi:
         if unread_only:
             params["unread_only"] = "true"
         return await self._request(
-            "GET", f"{self._tenant_prefix}/notifications/", params=params
+            "GET", f"{self._tenant_prefix}/notifications", params=params
         )
 
     async def async_get_notification_count(self) -> int:

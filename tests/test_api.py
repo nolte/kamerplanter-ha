@@ -10,6 +10,7 @@ from aiohttp import ClientTimeout
 from custom_components.kamerplanter.api import (
     DEFAULT_REQUEST_TIMEOUT,
     KamerplanterApi,
+    KamerplanterConnectionError,
 )
 
 
@@ -112,7 +113,8 @@ async def test_health_url_uses_custom_api_path() -> None:
 
 @pytest.mark.asyncio
 async def test_tenants_url_uses_custom_api_path() -> None:
-    """async_get_tenants hits {api_path}/v1/tenants/."""
+    """async_get_tenants hits {api_path}/v1/tenants (no trailing slash: the
+    backend answers the slashed form with a 307 the client does not follow)."""
     session = _make_session()
     api = KamerplanterApi(
         base_url="http://host:8000",
@@ -123,7 +125,7 @@ async def test_tenants_url_uses_custom_api_path() -> None:
     await api.async_get_tenants()
 
     _, url = session.request.call_args.args[:2]
-    assert url == "http://host:8000/proxy/api/v1/tenants/"
+    assert url == "http://host:8000/proxy/api/v1/tenants"
 
 
 @pytest.mark.asyncio
@@ -277,3 +279,137 @@ async def test_request_respects_caller_overrides() -> None:
     kwargs = session.request.call_args.kwargs
     assert kwargs["allow_redirects"] is True
     assert kwargs["timeout"] is custom_timeout
+
+
+@pytest.mark.asyncio
+async def test_notifications_url_has_no_trailing_slash() -> None:
+    """The notifications collection is requested without a trailing slash."""
+    session = _make_session()
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    await api.async_get_notifications()
+
+    _, url = session.request.call_args.args[:2]
+    assert url == "http://host:8000/api/v1/t/t1/notifications"
+
+
+@pytest.mark.asyncio
+async def test_request_sends_active_tenant_header() -> None:
+    """The tenant slug travels as X-Active-Tenant so global plant routes resolve."""
+    session = _make_session()
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    await api.async_get_plant_phase_history("p1")
+
+    assert session.request.call_args.kwargs["headers"]["X-Active-Tenant"] == "t1"
+
+
+@pytest.mark.asyncio
+async def test_request_omits_active_tenant_header_without_tenant() -> None:
+    """Without a tenant slug no X-Active-Tenant header is sent."""
+    session = _make_session()
+    api = KamerplanterApi(base_url="http://host:8000", session=session)
+
+    await api.async_get_health()
+
+    assert "X-Active-Tenant" not in session.request.call_args.kwargs["headers"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["async_get_pending_tasks", "async_get_overdue_tasks"])
+async def test_task_lists_drop_suggested_tasks(method: str) -> None:
+    """Suggested tasks are proposals, not open work, and are filtered out."""
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    response.json = AsyncMock(
+        return_value=[
+            {"key": "a", "suggested": False},
+            {"key": "b", "suggested": True},
+            {"key": "c"},
+        ]
+    )
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    tasks = await getattr(api, method)()
+
+    assert [t["key"] for t in tasks] == ["a", "c"]
+
+
+@pytest.mark.asyncio
+async def test_pending_tasks_reads_every_page_before_filtering() -> None:
+    """A full page triggers the next read; suggestions are filtered afterwards."""
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    full_page = [{"key": f"s{i}", "suggested": True} for i in range(200)]
+    response.json = AsyncMock(side_effect=[full_page, [{"key": "real"}]])
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    tasks = await api.async_get_pending_tasks()
+
+    assert [t["key"] for t in tasks] == ["real"]
+    offsets = [c.kwargs["params"]["offset"] for c in session.request.call_args_list]
+    assert offsets == [0, 200]
+    assert session.request.call_args.kwargs["params"]["limit"] == 200
+
+
+@pytest.mark.asyncio
+async def test_pending_tasks_deduplicates_across_pages() -> None:
+    """A task that shifted onto the next page between reads appears once."""
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    first = [{"key": f"k{i}"} for i in range(200)]
+    response.json = AsyncMock(side_effect=[first, [{"key": "k199"}, {"key": "new"}]])
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    tasks = await api.async_get_pending_tasks()
+
+    assert len(tasks) == 201
+    assert tasks[-1]["key"] == "new"
+
+
+@pytest.mark.asyncio
+async def test_pending_tasks_rejects_non_list_response() -> None:
+    """A non-list body is an error, not an empty task list."""
+    session = _make_session()
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    with pytest.raises(KamerplanterConnectionError):
+        await api.async_get_pending_tasks()
+
+
+@pytest.mark.asyncio
+async def test_overdue_tasks_rejects_non_list_response() -> None:
+    """A non-list body is an error for the overdue list as well."""
+    session = _make_session()
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    with pytest.raises(KamerplanterConnectionError):
+        await api.async_get_overdue_tasks()
+
+
+@pytest.mark.asyncio
+async def test_pending_tasks_bounds_each_page_read() -> None:
+    """Every page read carries its own 10 s budget."""
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    response.json = AsyncMock(return_value=[])
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    await api.async_get_pending_tasks()
+
+    assert session.request.call_args.kwargs["timeout"] == ClientTimeout(total=10)
+
+
+@pytest.mark.asyncio
+async def test_pending_tasks_warns_when_truncated(caplog) -> None:
+    """Hitting the page bound with a full last page is logged, not silent."""
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    response.json = AsyncMock(return_value=[{"key": f"k{i}"} for i in range(200)])
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    with caplog.at_level("WARNING"):
+        await api.async_get_pending_tasks()
+
+    assert session.request.call_count == 10
+    assert "truncated" in caplog.text
