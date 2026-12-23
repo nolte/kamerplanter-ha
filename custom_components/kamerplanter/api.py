@@ -25,6 +25,16 @@ DEFAULT_API_PATH = "/api"
 _LOGGER = logging.getLogger(__name__)
 
 
+def _without_suggestions(tasks: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Drop tasks the backend merely proposes (``suggested``).
+
+    A suggestion stays ``pending`` until the user accepts or dismisses it in
+    Kamerplanter; it is not yet work to do, so it must not count as an open
+    or overdue task in Home Assistant.
+    """
+    return [task for task in tasks or [] if not task.get("suggested")]
+
+
 class KamerplanterApiError(Exception):
     """Base exception for API errors."""
 
@@ -77,6 +87,12 @@ class KamerplanterApi:
         headers: dict[str, str] = {"Accept": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
+        if self.tenant_slug:
+            # The backend's global plant-keyed routes (phase history, care
+            # profile/history) carry no tenant in the path and resolve it from
+            # this header. A service account has no personal-tenant fallback,
+            # so without it those routes answer 404.
+            headers["X-Active-Tenant"] = self.tenant_slug
         return headers
 
     @property
@@ -135,7 +151,7 @@ class KamerplanterApi:
 
     async def async_get_tenants(self) -> list[dict[str, Any]]:
         """Fetch tenants for the authenticated user."""
-        return await self._request("GET", f"{self.api_path}/v1/tenants/")
+        return await self._request("GET", f"{self.api_path}/v1/tenants")
 
     async def async_get_plants(self) -> list[dict[str, Any]]:
         """Fetch all plant instances."""
@@ -351,9 +367,10 @@ class KamerplanterApi:
 
     async def async_get_pending_tasks(self) -> list[dict[str, Any]]:
         """Fetch pending tasks."""
-        return await self._request(
+        tasks = await self._request(
             "GET", f"{self._tenant_prefix}/tasks", params={"status": "pending"}
         )
+        return _without_suggestions(tasks)
 
     async def async_get_runs_by_location(
         self, location_key: str
@@ -403,7 +420,8 @@ class KamerplanterApi:
 
     async def async_get_overdue_tasks(self) -> list[dict[str, Any]]:
         """Fetch overdue tasks."""
-        return await self._request("GET", f"{self._tenant_prefix}/tasks/overdue")
+        tasks = await self._request("GET", f"{self._tenant_prefix}/tasks/overdue")
+        return _without_suggestions(tasks)
 
     async def async_start_task(self, task_key: str) -> dict[str, Any]:
         """Mark a task as started via the start endpoint."""
@@ -526,7 +544,7 @@ class KamerplanterApi:
         if unread_only:
             params["unread_only"] = "true"
         return await self._request(
-            "GET", f"{self._tenant_prefix}/notifications/", params=params
+            "GET", f"{self._tenant_prefix}/notifications", params=params
         )
 
     async def async_get_notification_count(self) -> int:

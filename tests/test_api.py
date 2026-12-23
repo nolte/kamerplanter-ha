@@ -112,7 +112,8 @@ async def test_health_url_uses_custom_api_path() -> None:
 
 @pytest.mark.asyncio
 async def test_tenants_url_uses_custom_api_path() -> None:
-    """async_get_tenants hits {api_path}/v1/tenants/."""
+    """async_get_tenants hits {api_path}/v1/tenants (no trailing slash: the
+    backend answers the slashed form with a 307 the client does not follow)."""
     session = _make_session()
     api = KamerplanterApi(
         base_url="http://host:8000",
@@ -123,7 +124,7 @@ async def test_tenants_url_uses_custom_api_path() -> None:
     await api.async_get_tenants()
 
     _, url = session.request.call_args.args[:2]
-    assert url == "http://host:8000/proxy/api/v1/tenants/"
+    assert url == "http://host:8000/proxy/api/v1/tenants"
 
 
 @pytest.mark.asyncio
@@ -277,3 +278,57 @@ async def test_request_respects_caller_overrides() -> None:
     kwargs = session.request.call_args.kwargs
     assert kwargs["allow_redirects"] is True
     assert kwargs["timeout"] is custom_timeout
+
+
+@pytest.mark.asyncio
+async def test_notifications_url_has_no_trailing_slash() -> None:
+    """The notifications collection is requested without a trailing slash."""
+    session = _make_session()
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    await api.async_get_notifications()
+
+    _, url = session.request.call_args.args[:2]
+    assert url == "http://host:8000/api/v1/t/t1/notifications"
+
+
+@pytest.mark.asyncio
+async def test_request_sends_active_tenant_header() -> None:
+    """The tenant slug travels as X-Active-Tenant so global plant routes resolve."""
+    session = _make_session()
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    await api.async_get_plant_phase_history("p1")
+
+    assert session.request.call_args.kwargs["headers"]["X-Active-Tenant"] == "t1"
+
+
+@pytest.mark.asyncio
+async def test_request_omits_active_tenant_header_without_tenant() -> None:
+    """Without a tenant slug no X-Active-Tenant header is sent."""
+    session = _make_session()
+    api = KamerplanterApi(base_url="http://host:8000", session=session)
+
+    await api.async_get_health()
+
+    assert "X-Active-Tenant" not in session.request.call_args.kwargs["headers"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["async_get_pending_tasks", "async_get_overdue_tasks"])
+async def test_task_lists_drop_suggested_tasks(method: str) -> None:
+    """Suggested tasks are proposals, not open work, and are filtered out."""
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    response.json = AsyncMock(
+        return_value=[
+            {"key": "a", "suggested": False},
+            {"key": "b", "suggested": True},
+            {"key": "c"},
+        ]
+    )
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    tasks = await getattr(api, method)()
+
+    assert [t["key"] for t in tasks] == ["a", "c"]
