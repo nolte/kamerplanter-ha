@@ -68,6 +68,14 @@ jobs:
       - name: Install dependencies
         run: |
           pip install pytest pytest-asyncio pytest-homeassistant-custom-component aiohttp
+          # habluetooth comes in through home-assistant-bluetooth as ">=4.0", so pip
+          # takes the newest release and it drifts away from the one the test plugin
+          # patches. Pin it to the version the installed Home Assistant constrains.
+          # The whole constraints file is not usable: it pins packages that have no
+          # wheel for this Python. No match stops the step at the grep line.
+          constraints="$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / "package_constraints.txt")')"
+          pin="$(grep -E '^habluetooth==' "$constraints")"
+          pip install "$pin"
 
       - name: Run tests
         run: pytest tests/ -v --tb=short
