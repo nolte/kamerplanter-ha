@@ -10,6 +10,7 @@ from aiohttp import ClientTimeout
 from custom_components.kamerplanter.api import (
     DEFAULT_REQUEST_TIMEOUT,
     KamerplanterApi,
+    KamerplanterConnectionError,
 )
 
 
@@ -349,3 +350,28 @@ async def test_pending_tasks_reads_every_page_before_filtering() -> None:
     offsets = [c.kwargs["params"]["offset"] for c in session.request.call_args_list]
     assert offsets == [0, 200]
     assert session.request.call_args.kwargs["params"]["limit"] == 200
+
+
+@pytest.mark.asyncio
+async def test_pending_tasks_deduplicates_across_pages() -> None:
+    """A task that shifted onto the next page between reads appears once."""
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    first = [{"key": f"k{i}"} for i in range(200)]
+    response.json = AsyncMock(side_effect=[first, [{"key": "k199"}, {"key": "new"}]])
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    tasks = await api.async_get_pending_tasks()
+
+    assert len(tasks) == 201
+    assert tasks[-1]["key"] == "new"
+
+
+@pytest.mark.asyncio
+async def test_pending_tasks_rejects_non_list_response() -> None:
+    """A non-list body is an error, not an empty task list."""
+    session = _make_session()
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    with pytest.raises(KamerplanterConnectionError):
+        await api.async_get_pending_tasks()

@@ -387,10 +387,19 @@ class KamerplanterApi:
                     "offset": page_index * _TASK_PAGE_SIZE,
                 },
             )
-            tasks.extend(page or [])
-            if not page or len(page) < _TASK_PAGE_SIZE:
+            if not isinstance(page, list):
+                # e.g. an unfollowed redirect or a non-JSON body; reporting
+                # "no open tasks" for that would be a wrong answer.
+                raise KamerplanterConnectionError(
+                    "Unexpected response for the task list from Kamerplanter"
+                )
+            tasks.extend(page)
+            if len(page) < _TASK_PAGE_SIZE:
                 break
-        return _without_suggestions(tasks)
+        # The collection can change between two page reads; a task that
+        # shifted onto the next page must not appear twice.
+        unique = {task.get("key", id(task)): task for task in tasks}
+        return _without_suggestions(list(unique.values()))
 
     async def async_get_runs_by_location(
         self, location_key: str
