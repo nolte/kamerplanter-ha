@@ -332,3 +332,20 @@ async def test_task_lists_drop_suggested_tasks(method: str) -> None:
     tasks = await getattr(api, method)()
 
     assert [t["key"] for t in tasks] == ["a", "c"]
+
+
+@pytest.mark.asyncio
+async def test_pending_tasks_reads_every_page_before_filtering() -> None:
+    """A full page triggers the next read; suggestions are filtered afterwards."""
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    full_page = [{"key": f"s{i}", "suggested": True} for i in range(200)]
+    response.json = AsyncMock(side_effect=[full_page, [{"key": "real"}]])
+    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+
+    tasks = await api.async_get_pending_tasks()
+
+    assert [t["key"] for t in tasks] == ["real"]
+    offsets = [c.kwargs["params"]["offset"] for c in session.request.call_args_list]
+    assert offsets == [0, 200]
+    assert session.request.call_args.kwargs["params"]["limit"] == 200

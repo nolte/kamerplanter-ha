@@ -25,6 +25,12 @@ DEFAULT_API_PATH = "/api"
 _LOGGER = logging.getLogger(__name__)
 
 
+# Backend page-size maximum for list routes, and an upper bound on pages read
+# so a backend that ignores ``offset`` cannot keep the loop running.
+_TASK_PAGE_SIZE = 200
+_TASK_MAX_PAGES = 10
+
+
 def _without_suggestions(tasks: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     """Drop tasks the backend merely proposes (``suggested``).
 
@@ -367,9 +373,23 @@ class KamerplanterApi:
 
     async def async_get_pending_tasks(self) -> list[dict[str, Any]]:
         """Fetch pending tasks."""
-        tasks = await self._request(
-            "GET", f"{self._tenant_prefix}/tasks", params={"status": "pending"}
-        )
+        # Page through the whole collection before filtering: the backend
+        # caps a page (default 50), so suggestions would otherwise take the
+        # places of real tasks in the single page read.
+        tasks: list[dict[str, Any]] = []
+        for page_index in range(_TASK_MAX_PAGES):
+            page = await self._request(
+                "GET",
+                f"{self._tenant_prefix}/tasks",
+                params={
+                    "status": "pending",
+                    "limit": _TASK_PAGE_SIZE,
+                    "offset": page_index * _TASK_PAGE_SIZE,
+                },
+            )
+            tasks.extend(page or [])
+            if not page or len(page) < _TASK_PAGE_SIZE:
+                break
         return _without_suggestions(tasks)
 
     async def async_get_runs_by_location(
