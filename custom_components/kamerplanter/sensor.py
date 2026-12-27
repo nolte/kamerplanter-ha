@@ -2223,10 +2223,11 @@ class PlantPestPressureSensor(KpSensorBase):
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
         if resource:
-            level = resource.get("pressure_level", "none")
-            self._attr_native_value = level if level in self._attr_options else "none"
+            level = resource.get("pressure_level")
+            # A failed read or a level this version does not know is unknown.
+            self._attr_native_value = level if level in self._attr_options else None
             self._attr_extra_state_attributes = {
-                "detected_pest_keys": resource.get("detected_pest_keys", []),
+                "detected_pest_keys": resource.get("detected_pest_keys"),
                 "last_inspection_at": resource.get("last_inspection_at"),
             }
         else:

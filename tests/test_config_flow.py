@@ -12,6 +12,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
+from custom_components.kamerplanter.api import (
+    KamerplanterAuthError,
+    KamerplanterConnectionError,
+    KamerplanterPermissionError,
+    KamerplanterTenantAccessError,
+)
 from custom_components.kamerplanter.const import (
     CONF_API_KEY,
     CONF_API_PATH,
@@ -85,6 +91,7 @@ def mock_api_cls():
         api.async_get_tenants = AsyncMock(
             return_value=[{"slug": "garden", "name": "My Garden"}]
         )
+        api.async_check_tenant_access = AsyncMock(return_value=None)
         yield api
 
 
@@ -653,3 +660,64 @@ async def test_reconfigure_url_change_keeps_instance_unique_id(
     assert result["type"] is FlowResultType.ABORT
     assert existing.data[CONF_URL] == "http://10.0.0.9:8000"
     assert existing.unique_id == "kp-homelab-01"
+
+
+# --- 403: valid credentials, refused request ---
+
+
+@pytest.mark.parametrize("method", ["async_get_current_user", "async_get_tenants"])
+async def test_user_flow_forbidden_is_not_invalid_auth(
+    hass: HomeAssistant, mock_api_cls, method: str
+) -> None:
+    """A 403 does not blame the API key."""
+    getattr(mock_api_cls, method).side_effect = KamerplanterPermissionError("403")
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_URL: "http://localhost:8000", CONF_API_KEY: "kp_x"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == "access_denied"
+
+
+@pytest.mark.parametrize(
+    ("user_error", "tenant_error", "expected"),
+    [
+        (KamerplanterAuthError("401"), None, "invalid_auth"),
+        (None, KamerplanterTenantAccessError("403"), "access_denied"),
+        (None, KamerplanterConnectionError("down"), "cannot_connect"),
+        (None, None, None),
+    ],
+)
+async def test_reauth_checks_tenant_access(
+    hass: HomeAssistant, mock_api_cls, user_error, tenant_error, expected
+) -> None:
+    """Only a key that reaches the configured tenant is stored."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_URL: "http://10.0.0.5:8000",
+            CONF_API_KEY: "kp_old",
+            CONF_TENANT_SLUG: "garden",
+        },
+    )
+    entry.add_to_hass(hass)
+    mock_api_cls.async_get_current_user.side_effect = user_error
+    mock_api_cls.async_check_tenant_access.side_effect = tenant_error
+
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_API_KEY: "kp_new"}
+    )
+    await hass.async_block_till_done()
+
+    if expected:
+        assert result["errors"]["base"] == expected
+        assert entry.data[CONF_API_KEY] == "kp_old"
+    else:
+        assert result["reason"] == "reauth_successful"
+        assert entry.data[CONF_API_KEY] == "kp_new"

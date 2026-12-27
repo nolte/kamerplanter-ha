@@ -16,6 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .coordinator import (
+    IPM_ALERT_LEVELS,
     KamerplanterAlertCoordinator,
     KamerplanterIpmCoordinator,
     KamerplanterLocationCoordinator,
@@ -308,19 +309,23 @@ class _IpmPlantBinarySensor(KamerplanterEntity, RestoreEntity, BinarySensorEntit
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        # Restore only without data (an empty list is data): showing a restored
+        # "safe to harvest" first could trigger automations on a stale answer.
+        if self.coordinator.data is not None:
+            self._handle_coordinator_update()
+            return
         last = await self.async_get_last_state()
         if last and last.state not in ("unknown", "unavailable", ""):
             self._attr_is_on = last.state == "on"
             self.async_write_ha_state()
-        if self.coordinator.data:
-            self._handle_coordinator_update()
 
 
 class PlantHarvestSafeSensor(_IpmPlantBinarySensor):
     """Binary sensor indicating a plant is safe to harvest (no active Karenz).
 
-    ``on`` = harvestable. No device_class so the on-state reads as the positive
-    "safe to harvest" condition rather than a problem.
+    ``on`` = harvestable, ``unknown`` = the backend gave no answer. No
+    device_class so the on-state reads as the positive "safe to harvest"
+    condition rather than a problem.
     """
 
     _attr_translation_key = "harvest_safe"
@@ -340,9 +345,10 @@ class PlantHarvestSafeSensor(_IpmPlantBinarySensor):
     def _handle_coordinator_update(self) -> None:
         record = self._find_record()
         if record is not None:
-            self._attr_is_on = bool(record.get("can_harvest", True))
+            can_harvest = record.get("can_harvest")
+            self._attr_is_on = None if can_harvest is None else bool(can_harvest)
             self._attr_extra_state_attributes = {
-                "blocking_treatments": record.get("blocking_treatments", []),
+                "blocking_treatments": record.get("blocking_treatments"),
                 "karenz_safe_date": record.get("karenz_safe_date"),
             }
         else:
@@ -371,14 +377,14 @@ class PlantPestAlertSensor(_IpmPlantBinarySensor):
     def _handle_coordinator_update(self) -> None:
         record = self._find_record()
         if record is not None:
-            level = record.get("pressure_level", "none")
-            self._attr_is_on = level in ("high", "critical")
+            level = record.get("pressure_level")
+            self._attr_is_on = None if level is None else level in IPM_ALERT_LEVELS
             self._attr_extra_state_attributes = {
                 "pressure_level": level,
-                "detected_pest_keys": record.get("detected_pest_keys", []),
+                "detected_pest_keys": record.get("detected_pest_keys"),
             }
         else:
-            self._attr_is_on = False
+            self._attr_is_on = None
         self.async_write_ha_state()
 
 

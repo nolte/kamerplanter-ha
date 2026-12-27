@@ -13,8 +13,8 @@ from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import KamerplanterApi
 from .const import (
@@ -35,12 +35,14 @@ from .const import (
 )
 from .coordinator import (
     KamerplanterAlertCoordinator,
+    KamerplanterCoordinator,
     KamerplanterIpmCoordinator,
     KamerplanterLocationCoordinator,
     KamerplanterPlantCoordinator,
     KamerplanterRunCoordinator,
     KamerplanterTaskCoordinator,
     KamerplanterWeatherCoordinator,
+    tenant_access_issue_id,
 )
 from .helpers import (
     async_complete_task,
@@ -72,7 +74,7 @@ class KamerplanterRuntimeData:
     """Runtime data stored on the config entry."""
 
     api: KamerplanterApi
-    coordinators: dict[str, DataUpdateCoordinator]
+    coordinators: dict[str, KamerplanterCoordinator]
 
 
 type KamerplanterConfigEntry = ConfigEntry[KamerplanterRuntimeData]
@@ -92,7 +94,7 @@ async def async_setup_entry(
         api_path=entry.data.get(CONF_API_PATH, DEFAULT_API_PATH),
     )
 
-    coordinators: dict[str, DataUpdateCoordinator] = {
+    coordinators: dict[str, KamerplanterCoordinator] = {
         "plants": KamerplanterPlantCoordinator(hass, entry, api),
         "locations": KamerplanterLocationCoordinator(hass, entry, api),
         "runs": KamerplanterRunCoordinator(hass, entry, api),
@@ -189,7 +191,8 @@ def _async_cleanup_orphaned_devices(
 
     Conservative by design: if any source coordinator has not produced a
     successful update we skip the whole pass, so a transient backend error can
-    never wipe still-valid devices.
+    never wipe still-valid devices. The same applies when a source list is
+    incomplete (``data_complete``): an element missing from it may still exist.
     """
     coordinators = entry.runtime_data.coordinators
     plant_coord = coordinators.get("plants")
@@ -198,6 +201,11 @@ def _async_cleanup_orphaned_devices(
 
     sources = [c for c in (plant_coord, loc_coord, run_coord) if c is not None]
     if any(not c.last_update_success or c.data is None for c in sources):
+        return
+    weather_coord = coordinators.get("weather")
+    complete_sources = sources if weather_coord is None else [*sources, weather_coord]
+    if any(not c.data_complete for c in complete_sources):
+        _LOGGER.debug("Skipping device cleanup: a source list is incomplete")
         return
 
     # Identifiers we consider valid; everything else under this entry is orphaned.
@@ -228,7 +236,6 @@ def _async_cleanup_orphaned_devices(
     # confirmed successful update; otherwise every existing site device is kept.
     # This decouples site-device cleanup from a transient weather-backend error
     # without blocking the plant/location/run cleanup above.
-    weather_coord = coordinators.get("weather")
     if weather_coord and weather_coord.last_update_success and weather_coord.data:
         for site in weather_coord.data:
             site_key = site.get("key") or site.get("_key", "")
@@ -262,7 +269,6 @@ async def _async_register_lovelace_resources(
     """
     from homeassistant.components.lovelace import DOMAIN as LOVELACE_DOMAIN
     from homeassistant.exceptions import HomeAssistantError
-    from homeassistant.helpers import issue_registry as ir
 
     # Shared modules (e.g. kamerplanter-card-common.js) are served statically
     # for the cards' relative imports but are not cards — exclude them from the
@@ -309,7 +315,6 @@ def _async_handle_yaml_mode_resources(
     whether the user has already listed them and, if not, surface an
     actionable issue with the exact ``resources:`` snippet to add.
     """
-    from homeassistant.helpers import issue_registry as ir
 
     listed = {r["url"] for r in resources.async_items()}  # type: ignore[attr-defined]
     missing = [url for url in expected_urls if url not in listed]
@@ -392,6 +397,7 @@ async def async_remove_entry(
     only deregister the Lovelace resources when *no* Kamerplanter entries
     remain, so reload / multi-instance setups keep their cards working.
     """
+    ir.async_delete_issue(hass, DOMAIN, tenant_access_issue_id(entry.entry_id))
     remaining = [
         e
         for e in hass.config_entries.async_entries(DOMAIN)

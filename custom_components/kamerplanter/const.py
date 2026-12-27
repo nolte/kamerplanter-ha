@@ -79,3 +79,6 @@ STORAGE_VERSION: Final = 1
 
 # API-Key prefix
 API_KEY_PREFIX: Final = "kp_"
+
+# Repairs issue raised while the account has no access to the configured tenant.
+ISSUE_TENANT_ACCESS_DENIED = "tenant_access_denied"

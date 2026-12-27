@@ -22,6 +22,7 @@ from .api import (
     KamerplanterApi,
     KamerplanterAuthError,
     KamerplanterConnectionError,
+    KamerplanterPermissionError,
 )
 from .const import (
     CONF_API_KEY,
@@ -130,6 +131,8 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._light_mode = server_mode == "light"
             except KamerplanterAuthError:
                 errors["base"] = "invalid_auth"
+            except KamerplanterPermissionError:
+                errors["base"] = "access_denied"
             except KamerplanterConnectionError:
                 errors["base"] = "cannot_connect"
             except Exception:  # noqa: BLE001
@@ -151,6 +154,8 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
                         await api.async_get_current_user()
                     except KamerplanterAuthError:
                         errors["base"] = "invalid_auth"
+                    except KamerplanterPermissionError:
+                        errors["base"] = "access_denied"
                     except KamerplanterConnectionError:
                         errors["base"] = "cannot_connect"
                     except Exception:  # noqa: BLE001
@@ -163,6 +168,8 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._tenants = await api.async_get_tenants()
                 except KamerplanterAuthError:
                     errors["base"] = "invalid_auth"
+                except KamerplanterPermissionError:
+                    errors["base"] = "access_denied"
                 except KamerplanterConnectionError:
                     errors["base"] = "cannot_connect"
                 except Exception:  # noqa: BLE001
@@ -292,6 +299,8 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
                     await api.async_get_current_user()
                 except KamerplanterAuthError:
                     errors["base"] = "invalid_auth"
+                except KamerplanterPermissionError:
+                    errors["base"] = "access_denied"
                 except KamerplanterConnectionError:
                     errors["base"] = "cannot_connect"
                 except Exception:  # noqa: BLE001
@@ -318,6 +327,8 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._tenants = await api.async_get_tenants()
                 except KamerplanterAuthError:
                     errors["base"] = "invalid_auth"
+                except KamerplanterPermissionError:
+                    errors["base"] = "access_denied"
                 except KamerplanterConnectionError:
                     errors["base"] = "cannot_connect"
                 except Exception:  # noqa: BLE001
@@ -371,12 +382,19 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
                 base_url=reauth_entry.data[CONF_URL],
                 session=session,
                 api_key=user_input[CONF_API_KEY],
+                tenant_slug=reauth_entry.data.get(CONF_TENANT_SLUG),
                 api_path=reauth_entry.data.get(CONF_API_PATH, DEFAULT_API_PATH),
             )
             try:
                 await api.async_get_current_user()
+                # A valid key of an account without access to this tenant would
+                # be stored here and then fail on every update.
+                if reauth_entry.data.get(CONF_TENANT_SLUG):
+                    await api.async_check_tenant_access()
             except KamerplanterAuthError:
                 errors["base"] = "invalid_auth"
+            except KamerplanterPermissionError:
+                errors["base"] = "access_denied"
             except KamerplanterConnectionError:
                 errors["base"] = "cannot_connect"
             else:
@@ -425,6 +443,8 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
                     await api.async_get_current_user()
             except KamerplanterAuthError:
                 errors["base"] = "invalid_auth"
+            except KamerplanterPermissionError:
+                errors["base"] = "access_denied"
             except KamerplanterConnectionError:
                 errors["base"] = "cannot_connect"
             else:
