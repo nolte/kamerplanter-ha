@@ -4,7 +4,7 @@ audience:
   - maintainers
 content_mode: explanation
 track: developer-docs
-last_updated: 2026-07-23
+last_updated: 2026-12-27
 ---
 # Architektur
 
@@ -51,7 +51,8 @@ Die Daten fließen in eine Richtung. Die Kette hat vier Stufen:
 
 - aiohttp-basierter HTTP-Client gegen das Kamerplanter-Backend
 - Tenant-scoped Endpunkte via `_tenant_prefix`
-- Fehlerbehandlung mit `KamerplanterApiError`
+- Fehlerbehandlung mit `KamerplanterApiError`: HTTP 401 führt zur Reauthentifizierung, HTTP 403 nicht (`KamerplanterPermissionError`; ohne Zugriff auf den Tenant erscheint ein Reparatur-Hinweis)
+- Listen-Endpunkte werden seitenweise gelesen (200 Zeilen pro Seite, höchstens 10 Seiten). Eine an dieser Grenze abgeschnittene Liste ist als `truncated` markiert, und das Aufräumen der Geräte wird dann übersprungen
 
 ### Coordinators (`coordinator.py`)
 
@@ -62,8 +63,8 @@ Sieben `DataUpdateCoordinator`-Instanzen, jede mit eigenem Intervall. Der Coordi
 | **Plant** | Pflanzen, Phasen, Dosierungen | 300s |
 | **Location** | Standorte, Tanks, Füllstände | 300s |
 | **Run** | Pflanzdurchläufe, Run-Status, Pflanzenanzahl | 300s |
-| **Alert** | Überfällige Aufgaben, Sensor-Status | 60s |
-| **Task** | Anstehende Aufgaben | 300s |
+| **Alert** | Überfällige Aufgaben | 60s |
+| **Task** | Offene Aufgaben (anstehend und begonnen) | 300s |
 | **IPM** (Integrierter Pflanzenschutz) | Schädlingsdruck, Karenz (Wartezeit vor der Ernte), Erntesicherheit | 120s |
 | **Weather** | Frostvorhersage pro Standort | 1800s |
 
@@ -75,7 +76,7 @@ Sieben `DataUpdateCoordinator`-Instanzen, jede mit eigenem Intervall. Der Coordi
 | Datei | Plattform | Entities | Coordinators |
 |-------|-----------|----------|----------------|
 | `sensor.py` | `sensor` | Pflanzen, Runs, Standorte, Tanks, Server | Plant, Location, Run, IPM |
-| `binary_sensor.py` | `binary_sensor` | Attention, Care, Sensor-Status, Frost | Alert, IPM, Weather |
+| `binary_sensor.py` | `binary_sensor` | Attention, Care, Erntefreigabe, Schädlingsalarm, Frost | Alert, IPM, Weather |
 | `calendar.py` | `calendar` | Phasen, Aufgaben | Plant, Task |
 | `todo.py` | `todo` | Aufgabenliste | Task |
 | `button.py` | `button` | Refresh All | — |

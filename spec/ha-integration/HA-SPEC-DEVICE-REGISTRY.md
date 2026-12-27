@@ -135,17 +135,17 @@ Ein Device pro Tank. Optionale Zuordnung zu einem Standort ueber `suggested_area
 
 | translation_key | Beschreibung | Unit | state_class | device_class | EntityCategory | Datenquelle |
 |----------------|-------------|------|-------------|-------------|----------------|-------------|
-| `tasks_due_today` | Anzahl heute faelliger Aufgaben | — | MEASUREMENT | — | — | TaskCoordinator: `pending_tasks` gefiltert nach `due_date == today` |
-| `tasks_overdue` | Anzahl ueberfaelliger Aufgaben | — | MEASUREMENT | — | — | AlertCoordinator: `len(overdue_tasks)` |
-| `next_watering` | Naechster Giesstermin (Datum+Pflanze) | — | — | — | — | PlantCoordinator: fruehestes `_watering_next_date` ueber alle Pflanzen |
+| `tasks_due_today` | Anzahl heute faelliger Aufgaben | — | MEASUREMENT | — | — | TaskCoordinator: offene Aufgaben (`pending` + `in_progress`, ohne `suggested`) mit Faelligkeitstag heute |
+| `tasks_overdue` | Anzahl ueberfaelliger Aufgaben | — | MEASUREMENT | — | — | AlertCoordinator: offene Aufgaben mit `_days_overdue > 0` (dieselbe Abfrage wie der TaskCoordinator, kein eigener Overdue-Endpoint) |
+| `next_watering` | Pflanze mit der naechsten faelligen Giess-Aufgabe (State = Pflanzenname; Attribute `due_date`, `plant_key`, `task_key`) | — | — | — | — | TaskCoordinator: frueheste offene Giess-Aufgabe |
 
 #### Binary Sensors
 
 | translation_key | Beschreibung | device_class | EntityCategory | Datenquelle |
 |----------------|-------------|-------------|----------------|-------------|
-| `needs_attention` | Mind. eine Pflanze braucht Aufmerksamkeit | PROBLEM | — | AlertCoordinator: `len(overdue_tasks) > 0` |
-| `sensor_offline` | Mind. ein verknuepfter Sensor ist offline | CONNECTIVITY | DIAGNOSTIC | AlertCoordinator: Sensor-Health-Check |
-| `care_overdue` | Mind. eine Pflegeerinnerung ist ueberfaellig | PROBLEM | — | PlantCoordinator: Care-Overdue-Flag aus Pflanzdaten |
+| `care_overdue` | Mind. eine offene Aufgabe ist ueberfaellig (Attribut `overdue_count`) | PROBLEM | — | AlertCoordinator: `len(overdue_tasks) > 0` |
+
+Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pflanze und pro Standort). Die Entity `sensor_offline` ist entfernt: das Backend hat keine Quelle fuer einen Sensor-Health-Check. Ein bereits registrierter Eintrag wird beim Setup aus der Entity Registry geloescht.
 
 #### Buttons
 
@@ -180,7 +180,7 @@ Ein Device pro Tank. Optionale Zuordnung zu einem Standort ueber `suggested_area
 | `active_channels` | Anzahl aktiver Duengekanal | — | — | `len(plant["_active_channels"])`, Details als Attribute |
 | `phase_timeline` | Aktuelle Phase als State, Historie als Attribute | — | — | `plant["_phase_history"]` als extra_state_attributes |
 | `next_phase` | Naechste erwartete Phase | — | — | Berechnet aus `_phase_history` + Phasendefinition |
-| `days_until_watering` | Tage bis naechste Bewässerung | `d` | MEASUREMENT | `plant["_watering_interval_days"]` − Tage seit `plant["_watering_last_date"]` |
+| `days_until_watering` | Tage bis naechste Bewässerung | `d` | MEASUREMENT | Termin kommt vom Backend, keine eigene Intervall-Rechnung: (1) Faelligkeitstag der offenen Giess-Aufgabe der Pflanze (TaskCoordinator, `source: care_task`), sonst (2) naechster Termin aus dem Giessplan des aktiven Runs (RunCoordinator, `source: run_schedule`), sonst `unknown` |
 | `channel_mix` (dynamisch) | Mischverhaeltnis pro Duengekanal | — | — | `plant["_current_dosages"]["channels"][i]` — 1 Entity pro aktivem Kanal |
 
 **Dynamische Entities:** `channel_mix` wird pro aktivem Kanal erstellt. Der `unique_id` enthaelt die Channel-ID: `{entry_id}_kp_{plant_slug}_ch_{channel_id}_mix`.
@@ -189,7 +189,7 @@ Ein Device pro Tank. Optionale Zuordnung zu einem Standort ueber `suggested_area
 
 | translation_key | Beschreibung | device_class | Datenquelle |
 |----------------|-------------|-------------|-------------|
-| `needs_attention` | Pflanze braucht Aufmerksamkeit | PROBLEM | AlertCoordinator: Pflanze hat ueberfaellige Tasks oder Care-Alerts |
+| `needs_attention` | Pflanze braucht Aufmerksamkeit | PROBLEM | AlertCoordinator: Pflanze hat ueberfaellige Aufgaben. Die Entity wird fuer jede aktive Pflanze angelegt |
 
 ---
 
@@ -204,7 +204,7 @@ Ein Device pro Tank. Optionale Zuordnung zu einem Standort ueber `suggested_area
 | `nutrient_plan` | Name des Naehrstoffplans | — | — | `run["_nutrient_plan"]["name"]` |
 | `phase_timeline` | Aktuelle Phase als State, Phasen-Historie als Attribute | — | — | `run["_timeline"]` |
 | `next_phase` | Naechste erwartete Phase | — | — | Berechnet aus `_timeline` + `_phase_entries` |
-| `days_until_watering` | Tage bis naechste Bewässerung | `d` | MEASUREMENT | `run["_watering_schedule"]` |
+| `days_until_watering` | Tage bis naechste Bewässerung | `d` | MEASUREMENT | `run["_watering_schedule"]` — Giessplan-Vorschau des Backends (90 Tage), naechster Termin ueber alle Kanaele |
 | `channel_mix` (dynamisch) | Mischverhaeltnis pro Duengekanal | — | — | `run["_current_phase_entries"]["delivery_channels"]` — 1 Entity pro Kanal |
 
 ---
@@ -231,7 +231,7 @@ Ein Device pro Tank. Optionale Zuordnung zu einem Standort ueber `suggested_area
 
 | translation_key | Beschreibung | device_class | Datenquelle |
 |----------------|-------------|-------------|-------------|
-| `needs_attention` | Standort braucht Aufmerksamkeit | PROBLEM | Aggregiert: ueberfaellige Tasks oder Care-Alerts an diesem Standort |
+| `needs_attention` | Standort braucht Aufmerksamkeit | PROBLEM | AlertCoordinator: ueberfaellige Aufgaben des Standorts oder einer seiner Pflanzen. Nur fuer Standorte mit aktiven Runs oder Pflanzen |
 
 ---
 
@@ -242,7 +242,7 @@ Ein Device pro Tank. Optionale Zuordnung zu einem Standort ueber `suggested_area
 | translation_key | Beschreibung | Unit | state_class | device_class | Datenquelle |
 |----------------|-------------|------|-------------|-------------|-------------|
 | `tank_info` | Zusammenfassung: Name, Typ, letzter Fill, verknuepfte HA-Sensoren | — | — | — | Tank-Daten + `_latest_fill` + `_ha_sensors` |
-| `tank_volume` | Tankvolumen (Kapazitaet) | `L` | MEASUREMENT | VOLUME | `tank["volume_liters"]` |
+| `tank_volume` | Tankvolumen (Kapazitaet) | `L` | MEASUREMENT | VOLUME_STORAGE | `tank["volume_liters"]` |
 
 **Geplante Erweiterungen (wenn TankState-API verfuegbar):**
 
@@ -263,8 +263,8 @@ Ein Device pro Tank. Optionale Zuordnung zu einem Standort ueber `suggested_area
 | **PlantCoordinator** | 300s | Plant Instance | sensor (8 + dynamisch), binary_sensor (1) |
 | **RunCoordinator** | 300s | Planting Run | sensor (6 + dynamisch) |
 | **LocationCoordinator** | 300s | Location, Tank | sensor (11 + dynamisch), binary_sensor (1), sensor (2 Tank) |
-| **AlertCoordinator** | 60s | Server | binary_sensor (3), sensor (1 tasks_overdue) |
-| **TaskCoordinator** | 300s | Server | sensor (1 tasks_due_today), calendar (2), todo (1) |
+| **AlertCoordinator** | 60s | Server, Plant Instance, Location | binary_sensor (`care_overdue` am Server, `needs_attention` pro Pflanze und Standort), sensor (1 tasks_overdue) |
+| **TaskCoordinator** | 300s | Server | sensor (2: tasks_due_today, next_watering), calendar (1 tasks), todo (1) |
 
 ---
 

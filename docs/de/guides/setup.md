@@ -5,7 +5,7 @@ audience:
   - ha-end-users
 content_mode: how-to
 track: user-docs
-last_updated: 2026-07-23
+last_updated: 2026-12-27
 ---
 # Einrichtung
 
@@ -71,6 +71,19 @@ Den API-Key (`kp_`-Prefix) im selben Schritt eintragen. Im Light-Modus ist der K
 
 Bei Multi-Tenant-Betrieb (z.B. Gemeinschaftsgarten) den gewünschten Tenant aus der Liste wählen. Bei Einzelnutzern überspringt HA diesen Schritt.
 
+### Automatische Erkennung im Netzwerk
+
+Ein Kamerplanter-Backend kann sich in deinem Netzwerk selbst melden. Home Assistant zeigt es dann unter **Einstellungen** > **Geräte & Dienste** als entdeckt an. Der Dialog nennt Version und Modus des Backends und schlägt eine URL vor.
+
+- **URL prüfen:** Die Meldung verrät nicht, ob das Backend HTTPS oder einen Reverse Proxy nutzt. Die Integration schlägt deshalb `https` für Port 443 vor und sonst `http`. Korrigiere die URL im Dialog, wenn sie nicht stimmt.
+- **API-Key eingeben:** Im Light-Modus fragt der Dialog keinen Key ab.
+- **Fehler korrigieren:** Ist die URL nicht erreichbar, zeigt der Dialog einen Fehler. Du korrigierst die URL und versuchst es erneut.
+
+Danach wählst du wie bei der manuellen Einrichtung den Tenant.
+
+!!! info "Bereits eingerichtete Server"
+    Einen Server, den du schon eingerichtet hast, bietet Home Assistant nicht erneut an. Die Erkennung ändert nie einen bestehenden Eintrag. Ist dein Backend umgezogen, trägst du die neue Adresse über **Reconfigure** ein.
+
 ---
 
 ## Erneute Authentifizierung & Neukonfiguration
@@ -83,6 +96,9 @@ Die Integration unterstützt zwei Korrektur-Flows, erreichbar über **Einstellun
 
     !!! tip "Wann wird Reauth ausgelöst?"
         HA erkennt automatisch, wenn die API mit `401 Unauthorized` antwortet, und löst dann die Reauth-Aufforderung aus.
+
+    !!! warning "`403 Forbidden` ist kein Reauth-Fall"
+        Bei `403` ist dein API-Key gültig, aber dem Konto fehlt der Zugriff. Ein neuer Key für dasselbe Konto hilft dann nicht, und HA fordert keinen an. Verweigert Kamerplanter den Zugriff auf den ganzen Tenant, findest du unter **Einstellungen** > **System** > **Reparaturen** den Hinweis „Kein Zugriff auf den Kamerplanter-Mandanten". Er verschwindet von selbst, sobald der Zugriff wieder funktioniert. Mehr dazu unter [Fehlerbehebung](troubleshooting.md).
 
 === "Reconfigure"
 
@@ -99,7 +115,7 @@ Konfigurierbar unter **Einstellungen** > **Integrationen** > **Kamerplanter** > 
 | **Plant** | 300s | 120s | Pflanzen, Phasen, Dosierungen (steuert auch den Run-Coordinator) |
 | **Location** | 300s | 120s | Standorte, Tanks, Füllstände |
 | **Alert** | 60s | 30s | Überfällige Aufgaben |
-| **Task** | 300s | 120s | Anstehende Aufgaben |
+| **Task** | 300s | 120s | Offene Aufgaben (anstehend und begonnen) |
 | **IPM** (Integrierter Pflanzenschutz) | 120s | 60s | Schädlingsdruck, Karenz (Wartezeit vor der Ernte), Erntesicherheit |
 | **Weather** | 1800s | 600s | Frostvorhersage pro Standort |
 

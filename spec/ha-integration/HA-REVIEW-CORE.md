@@ -170,6 +170,8 @@ REQ-005 ist das **Paradebeispiel** fuer HA-Integration im Kamerplanter-Projekt. 
 | `sensor.kp_{location}_vpd_current` | Berechneter VPD aus Sensor-Observations | OK — berechnet im Coordinator |
 | `binary_sensor.kp_sensor_offline` | SensorHealth-Pruefung | OK — aus AlertCoordinator |
 
+> **Stand 2026-12-27:** Die Entity `sensor_offline` ist entfernt und ersetzt durch nichts: das Backend liefert keinen Sensor-Health-Status, der AlertCoordinator liest nur ueberfaellige Aufgaben. Auch `vpd_current` ist nicht umgesetzt.
+
 **Fehlende Entities:**
 
 | Entity-Vorschlag | Quelle | Begruendung |
@@ -224,6 +226,8 @@ REQ-005 ist kein Aktor-Consumer — es liefert **Sensordaten als Input** fuer RE
 |-------|---------|-------------|
 | `kamerplanter/{tenant}/events/sensor-offline` | `{sensor_key, location_key, last_seen, parameter}` | Sensor-Ausfall ist zeitkritisch. 60s-Polling (AlertCoordinator) ist akzeptabel, aber Push waere ideal. |
 | `kamerplanter/{tenant}/events/sensor-anomaly` | `{sensor_key, parameter, value, expected_range, anomaly_type}` | Unplausible Werte sofort melden (z.B. Temperatur springt um 20C in 1 Minute) |
+
+> **Stand 2026-12-27:** Das hier vorausgesetzte Sensor-Offline-Polling des AlertCoordinators gibt es nicht mehr; ersetzt durch einen AlertCoordinator, der ausschliesslich ueberfaellige Aufgaben liefert. Die Integration feuert kein `kamerplanter_sensor_alert`-Event.
 
 ### Blueprint-Vorschlaege
 
@@ -633,7 +637,7 @@ mode: single
 | CF-011 | `emergency-stop` Endpoint existiert nur narrativ in REQ-018 Business Case, nicht in REST-API-Endpunkte-Sektion. Kein tenant-scoped Pfad. | REQ-018 | C | Hoch | `POST /api/v1/t/{slug}/emergency-stop` explizit in API-Sektion aufnehmen mit `{scenario: 'water_leak' | 'co2_leak' | 'fire'}`. |
 | CF-012 | DLI-Akkumulator (`accumulate_dli` Celery-Task) hat keinen Export-Endpoint/Entity. Modus B kann DLI-Defizit nicht nutzen. | REQ-018 | A | Mittel | `GET /api/v1/t/{slug}/locations/{key}/dli` -> `{accumulated_mol, target_mol, deficit_mol, percent_complete}`. Als Entity: `sensor.kp_{location}_dli_accumulated`. |
 | CF-013 | Reconnect-Strategie bei HA-Ausfall nicht explizit definiert. REQ-005/018 definieren Fallback-Verhalten, aber kein exponentielles Backoff, keine Retry-Policy. | REQ-005/018 | B | Niedrig | `HomeAssistantConnector`: Initial 30s, Backoff bis 5 min, Alert nach 3 Fehlversuchen. Implizit durch Celery-Task-Scheduling abgedeckt, aber explizite Dokumentation wuenschenswert. |
-| CF-014 | Sensor-Health-Summary fehlt als Bulk-Endpoint. AlertCoordinator muss Sensor-Offline-Status pro Sensor einzeln pruefen. | REQ-005 | A | Niedrig | `GET /api/v1/t/{slug}/sensors/health-summary` — aggregiert: online_count, offline_count, degraded_sensors[], last_update_per_location. |
+| CF-014 | Sensor-Health-Summary fehlt als Bulk-Endpoint. AlertCoordinator muss Sensor-Offline-Status pro Sensor einzeln pruefen. *(Stand 2026-12-27: Der AlertCoordinator prueft keinen Sensor-Status mehr; die Entity `sensor_offline` ist entfernt, ersetzt durch nichts, solange das Backend keine Health-Quelle bietet.)* | REQ-005 | A | Niedrig | `GET /api/v1/t/{slug}/sensors/health-summary` — aggregiert: online_count, offline_count, degraded_sensors[], last_update_per_location. |
 | CF-015 | Control-Targets (Sollwerte einer Location) sind nicht als einzelner Endpoint verfuegbar. Modus B braucht VPD, Photoperiode, EC, CO2, Temperatur in einem Call. | REQ-018/003 | A | Mittel | `GET /api/v1/t/{slug}/locations/{key}/control-targets` — zusammengefasst aus PhaseControlProfile + aktiver Phase. |
 
 ---

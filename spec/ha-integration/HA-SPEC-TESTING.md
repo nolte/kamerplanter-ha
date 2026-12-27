@@ -45,8 +45,7 @@ custom_components/kamerplanter/
 │       ├── plants.json              # GET /plant-instances Response
 │       ├── locations.json           # GET /locations Response
 │       ├── runs.json                # GET /planting-runs Response
-│       ├── tasks_pending.json       # GET /tasks?status=pending Response
-│       ├── tasks_overdue.json       # GET /tasks/overdue Response
+│       ├── tasks_pending.json       # GET /tasks?status=pending Response (offene Aufgaben; ueberfaellige werden daraus abgeleitet, es gibt keinen eigenen Overdue-Endpoint)
 │       ├── tenants.json             # GET /tenants Response
 │       ├── user_me.json             # GET /users/me Response
 │       ├── nutrient_plan.json       # GET /plant-instances/{key}/nutrient-plan
@@ -135,8 +134,9 @@ def mock_api():
         api.async_get_current_user = AsyncMock(return_value=load_fixture("user_me.json"))
         api.async_get_tenants = AsyncMock(return_value=load_fixture("tenants.json"))
         api.async_get_plants = AsyncMock(return_value=load_fixture("plants.json"))
-        api.async_get_pending_tasks = AsyncMock(return_value=load_fixture("tasks_pending.json"))
-        api.async_get_overdue_tasks = AsyncMock(return_value=load_fixture("tasks_overdue.json"))
+        # Ein Aufruf fuer alle offenen Aufgaben (pending + in_progress). Task- und
+        # Alert-Coordinator lesen beide daraus; "ueberfaellig" leitet die Integration ab.
+        api.async_get_open_tasks = AsyncMock(return_value=load_fixture("tasks_pending.json"))
         api.async_get_tanks = AsyncMock(return_value=load_fixture("tanks.json"))
         api.async_get_plant_nutrient_plan = AsyncMock(return_value=load_fixture("nutrient_plan.json"))
         api.async_get_plant_current_dosages = AsyncMock(return_value=load_fixture("current_dosages.json"))

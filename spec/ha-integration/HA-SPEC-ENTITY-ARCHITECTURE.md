@@ -187,9 +187,13 @@ def _slugify_key(key: str) -> str:
 | key | translation_key | device_class | EntityCategory |
 |-----|----------------|-------------|----------------|
 | `needs_attention` | `needs_attention` | PROBLEM | — |
-| `sensor_offline` | `sensor_offline` | CONNECTIVITY | DIAGNOSTIC |
 | `care_overdue` | `care_overdue` | PROBLEM | — |
 | `loc_needs_attention` | `needs_attention` | PROBLEM | — |
+| `harvest_safe` | `harvest_safe` | — | — |
+| `pest_alert` | `pest_alert` | PROBLEM | — |
+| `frost_forecast` | `frost_forecast` | COLD | — |
+
+Die frueher hier gefuehrte Entity `sensor_offline` (CONNECTIVITY, DIAGNOSTIC) ist entfernt: das Backend liefert keinen Sensor-Health-Status. `__init__.py` loescht einen noch registrierten Eintrag beim Setup aus der Entity Registry.
 
 ### 3.7 Button
 
@@ -310,5 +314,5 @@ from .entity import KamerplanterEntity, _slugify_key, plant_device_info, server_
 - [ ] Alle Devices haben `via_device` zum Server-Device
 - [ ] `sensor.py` ist unter 500 Zeilen
 - [ ] `RestoreEntity` nur auf Binary-Sensors und Task-Sensors
-- [ ] `EntityCategory.CONFIG` auf Button, `EntityCategory.DIAGNOSTIC` auf Sensor-Offline
+- [ ] `EntityCategory.CONFIG` auf Button (die Sensor-Offline-Entity mit `EntityCategory.DIAGNOSTIC` ist entfernt)
 - [ ] Bestehende `unique_id`-Formate sind **nicht** veraendert (Entity-Registry-Kompatibilitaet)

@@ -298,6 +298,8 @@ _attr_entity_category = EntityCategory.DIAGNOSTIC
 
 **Ist-Zustand:** Keine Entity nutzt `EntityCategory`. Der Refresh-Button (`button.py`) sollte `EntityCategory.CONFIG` sein, der "Sensor Offline"-Binary-Sensor `EntityCategory.DIAGNOSTIC`.
 
+> **Stand 2026-12-27:** Der Refresh-Button ist `EntityCategory.CONFIG`. Der "Sensor Offline"-Binary-Sensor ist entfernt (keine Backend-Quelle), ersetzt durch nichts; eine DIAGNOSTIC-Entity gibt es derzeit nicht.
+
 ---
 
 ### GAP-015: Device-Hierarchie flach statt via_device (MITTEL)

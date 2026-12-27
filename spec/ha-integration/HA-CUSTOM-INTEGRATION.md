@@ -16,6 +16,8 @@ Abhängigkeiten: [REQ-003, REQ-005, REQ-006, REQ-007, REQ-010, REQ-014, REQ-015,
 
 <!-- Quelle: Smart-Home-HA-Integration Review HA-001 bis HA-008 -->
 
+> **Stand 2026-12-27:** Dieses Dokument ist der urspruengliche Entwurf. Massgeblich fuer den Ist-Stand sind der Code und die `HA-SPEC-*`-Dokumente. An den Backend-Vertrag angeglichen wurden hier nur: Giesstermin-Quelle, die entfernte Entity `sensor_offline`, Alert-/Task-Coordinator, die Plan-Woche (`current_week`) sowie die Services `water_channel` und `fill_tank`. Die uebrigen Abschnitte (u.a. Entity-ID-Muster `sensor.kp_*`, `TankCoordinator`, geplante Tank-/Aktor-Entities, Config-Flow-Schritte) beschreiben weiterhin den Entwurf, nicht den Code. Entity-IDs bildet Home Assistant aus Geraetename und uebersetztem Entity-Namen; `kp_` steht nur noch in den Unique IDs.
+
 ## 1. Scope & Abgrenzung
 
 ### 1.1 Was diese Spezifikation beschreibt
@@ -55,7 +57,7 @@ custom_components/kamerplanter/
 ├── config_flow.py           # UI: URL → Auth → Tenant → Entity-Auswahl
 ├── coordinator.py           # DataUpdateCoordinator (REST API Polling)
 ├── sensor.py                # Sensor-Entities (Phase, VPD-Target, EC-Target, ...)
-├── binary_sensor.py         # Binary-Sensor-Entities (needs_attention, sensor_offline)
+├── binary_sensor.py         # Binary-Sensor-Entities (needs_attention, care_overdue, harvest_safe, pest_alert, frost_forecast)
 ├── calendar.py              # Calendar-Entity (via iCal-Feed)
 ├── todo.py                  # Todo-Entity (fällige Tasks)
 ├── diagnostics.py           # Debug-Informationen (Config-Entry-Diagnostics)
@@ -153,7 +155,7 @@ Pflanzen, Locations und Tanks werden als **Entity-Gruppen** unter dem Device org
 | `sensor.kp_{plant}_gdd_accumulated` | GDD-Tracking (berechnet) | `sensor` | `°Cd` |
 | `sensor.kp_{plant}_harvest_readiness` | `GET /harvest/readiness/{id}` | `sensor` | `%` |
 | `sensor.kp_{plant}_karenz_remaining` | Karenz-Gate (berechnet) | `sensor` | `d` |
-| `sensor.kp_{plant}_next_watering` | `GET /care-reminders/` | `sensor` | — |
+| `sensor.kp_{plant}_days_until_watering` | Faelligkeitstag der offenen Giess-Aufgabe der Pflanze (`GET /tasks?status=pending` / `in_progress`), sonst naechster Termin aus dem Giessplan des aktiven Runs (`GET /planting-runs/{key}/watering-schedule`); Datum im Attribut `next_watering_date`. Einen eigenen `next_watering`-Sensor pro Pflanze gibt es nicht | `sensor` | `d` |
 | `sensor.kp_{plant}_health_score` | IPM + Quality (aggregiert) | `sensor` | `%` |
 | `sensor.kp_{plant}_active_channels` | `GET /plant-instances/{key}/active-channels` | `sensor` | — |
 | `sensor.kp_{plant}_{channel_slug}_mix` | `_current_dosages.channels[]` (Coordinator) | `sensor` | — |
@@ -168,9 +170,8 @@ Pflanzen, Locations und Tanks werden als **Entity-Gruppen** unter dem Device org
 | `sensor.kp_{tank}_solution_age_days` | Berechnet aus letztem `full_change` TankFillEvent (Q10-korrigiert) | `sensor` | `d` |
 | `binary_sensor.kp_{tank}_alert_active` | `check_alerts()` Result (aggregiert) | `binary_sensor` | — |
 | `calendar.kp_tasks` | CalendarFeed (iCal) | `calendar` | — |
-| `todo.kp_{location}_tasks` | `GET /tasks/?status=pending` | `todo` | — |
+| `todo.kp_tasks` | `GET /tasks?status=pending` + `GET /tasks?status=in_progress` (ohne `suggested`); eine Liste am Server-Device | `todo` | — |
 | `sensor.kp_{actuator}_state` | `Actuator.current_state` | `sensor` | — |
-| `binary_sensor.kp_sensor_offline` | SensorHealth | `binary_sensor` | — |
 | `sensor.kp_{location}_vpd_current` | Berechneter VPD | `sensor` | `kPa` |
 
 **Entity-ID-Generierung:**
@@ -192,8 +193,8 @@ def entity_id(prefix: str, key: str, suffix: str) -> str:
 | `PlantCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/plants/` | Phase, Days in Phase, VPD Target, EC Target, Health Score, Karenz, Harvest Readiness |
 | `LocationCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/locations/` | Active Plants, Capacity, VPD Current |
 | `TankCoordinator` | 120s (2 min) | `GET /api/v1/t/{slug}/tanks/` + `GET /tanks/{id}/states/latest` | EC, pH, Fill Level, Water Temp |
-| `AlertCoordinator` | 60s (1 min) | `GET /api/v1/t/{slug}/alerts/?active=true` | Needs Attention, Sensor Offline |
-| `TaskCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/tasks/?status=pending` | Todo Items |
+| `AlertCoordinator` | 60s (1 min) | `GET /api/v1/t/{slug}/tasks?status=pending` + `?status=in_progress`, gefiltert auf ueberfaellige Aufgaben (es gibt keinen `/alerts`- oder `/tasks/overdue`-Endpoint) | Needs Attention, Care Overdue, Tasks Overdue |
+| `TaskCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/tasks?status=pending` + `?status=in_progress` (ohne `suggested`) | Todo Items, Tasks Due Today, Next Watering, Aufgaben-Kalender |
 
 **Konfigurierbar:** Polling-Intervalle können in den Integrations-Optionen angepasst werden (Minimum: 30s für Alerts, 60s für Tanks, 120s für Plants/Locations/Tasks).
 
@@ -590,7 +591,7 @@ blattpflege:
     Plagron Pure Zym: 0.1
 ```
 
-**Datenquelle:** `GET /api/v1/t/{slug}/plant-instances/{key}/active-channels?current_week=N` (neuer Backend-Endpoint). Der Plant-Coordinator berechnet `current_week` aus `current_phase_started_at` und ruft den Endpoint bei jedem Poll-Zyklus (300s) ab.
+**Datenquelle:** `GET /api/v1/t/{slug}/plant-instances/{key}/active-channels?current_week=N` (neuer Backend-Endpoint). Der Plant-Coordinator uebergibt als `current_week` die Woche des Naehrstoffplans, wie sie die Backend-Engine liest: `week_start` des Plan-Eintrags der aktuellen Phase plus die seit `current_phase_started_at` vergangenen Wochen. Enthaelt der Plan keinen Eintrag fuer die Phase, bleiben die Wochen seit `planted_on`. Der Endpoint wird bei jedem Poll-Zyklus (300s) abgerufen.
 
 ### Sensor: Channel Mix (Dosierungen pro Kanal)
 
@@ -607,6 +608,8 @@ Pro aktivem Ausbringkanal wird ein separater `{channel_slug}_mix`-Sensor erstell
 | `plant_key` | `str` | ArangoDB-Key der Pflanzeninstanz |
 | `channel_id` | `str` | ID des Ausbringkanals |
 | `{Produktname} (ml/L)` | `float` | Dosierung pro Produkt in ml pro Liter |
+| `volume_liters` | `float` | Kanalvolumen aus dem Plan (nur wenn der Plan eines definiert) |
+| `current_week` | `int` | Plan-Woche, fuer die die Dosierungen gelten (nur wenn der Plan die Phase enthaelt) |
 
 **Beispiel-Attribute:**
 
@@ -631,8 +634,8 @@ Fuehrt eine Bewaesserung fuer einen bestimmten Ausbringkanal einer Pflanzeninsta
 | `entity_id` | `entity` | Nein | Channel-Entity (z.B. `sensor.kp_149369_giesskanne_10l_mix`). Plant/Channel werden automatisch aufgeloest. |
 | `plant_key` | `str` | Nein | Direkter ArangoDB-Key der Pflanzeninstanz. Nur wenn keine `entity_id`. |
 | `channel_id` | `str` | Nein | ID des Ausbringkanals. Nur zusammen mit `plant_key`. |
-| `volume_liters` | `float` | Nein | Gegossenes Volumen (L). Default: Kanalvolumen aus Plan. |
-| `application_method` | `select` | Nein | `drench` (default), `foliar`, `fertigation`, `capillary` |
+| `volume_liters` | `float` | Nein | Gegossenes Volumen (L). Default: Kanalvolumen aus Plan (`volume_per_feeding_liters` bei Drench, `volume_per_spray_liters` bei Foliar). Definiert der Plan keines, ist das Feld Pflicht: der Service bricht sonst mit `water_volume_required` ab. |
+| `application_method` | `select` | Nein | `drench` (default), `foliar`, `fertigation`, `top_dress`, `any` |
 | `measured_ec_ms` | `float` | Nein | Gemessener EC-Wert (mS/cm) |
 | `measured_ph` | `float` | Nein | Gemessener pH-Wert |
 | `notes` | `str` | Nein | Optionale Bemerkungen |
@@ -640,7 +643,7 @@ Fuehrt eine Bewaesserung fuer einen bestimmten Ausbringkanal einer Pflanzeninsta
 **Aufloesung plant_key + channel_id (3 Strategien):**
 
 1. **State-Attribute:** Liest `plant_key` und `channel_id` direkt aus den Attributen der Entity
-2. **Entity-ID-Pattern:** Parst `sensor.kp_{plant_slug}_{channel_slug}_mix` und gleicht mit Coordinator-Daten ab
+2. **Entity-ID-Pattern (Legacy-Fallback):** Parst `sensor.kp_{plant_slug}_{channel_slug}_mix` und gleicht mit Coordinator-Daten ab. Aktuelle Entity-IDs folgen diesem Muster nicht mehr; sie werden ueber Strategie 1 aufgeloest
 3. **Direkte Parameter:** `plant_key` + `channel_id` als Service-Felder
 
 **Ablauf:**
@@ -648,12 +651,14 @@ Fuehrt eine Bewaesserung fuer einen bestimmten Ausbringkanal einer Pflanzeninsta
 ```
 1. Aufloesen: plant_key + channel_id (aus entity_id oder direkte Parameter)
 2. Dosierungen laden: Plant-Coordinator → _current_dosages → channels[] → dosages[]
-3. Volumen bestimmen: Parameter > Kanal-Volumen aus Plan
-4. Watering-Log erstellen: POST /api/v1/watering-logs
-5. Coordinators refreshen: Alle 5 Coordinators neu laden
+3. Volumen bestimmen: Parameter > Kanal-Volumen aus Plan; ohne beides Abbruch (water_volume_required)
+4. Watering-Log erstellen: POST /api/v1/t/{slug}/watering-logs
+5. Coordinators refreshen: Alle Coordinators neu laden
 ```
 
-**Backend-Endpoint:** `POST /api/v1/watering-logs` (nicht tenant-scoped)
+**Backend-Endpoint:** `POST /api/v1/t/{slug}/watering-logs` (tenant-scoped). `measured_ec_ms` und `measured_ph` gehen als `ec_before` und `ph_before` in den Payload.
+
+**Fehler:** Ohne aufloesbares Ziel bricht der Service mit `water_channel_target_required` ab, ohne eindeutige Instanz mit `instance_not_resolved`, bei einem Backend-Fehler mit `water_channel_failed`.
 
 **Payload-Beispiel:**
 
@@ -685,6 +690,8 @@ Erstellt ein Tank-Fill-Event mit automatischer Dosierungsaufloesung aus dem Naeh
 | `tank_key` | `str` | Nein | Direkter ArangoDB-Key (Legacy). Nur wenn keine `entity_id`. |
 | `fill_type` | `select` | Nein | `full_change` (default), `top_up`, `adjustment` |
 | `volume_liters` | `float` | Nein | Befuelltes Volumen (L). Default: Tank-Nennvolumen. |
+| `target_ec_ms` | `float` | Nein | Ziel-EC (mS/cm). Bei `fill_type: adjustment` ist `target_ec_ms` oder `target_ph` Pflicht (`adjustment_target_required`). |
+| `target_ph` | `float` | Nein | Ziel-pH. Siehe `target_ec_ms`. |
 | `measured_ec_ms` | `float` | Nein | Gemessener EC-Wert (mS/cm) nach Mischen |
 | `measured_ph` | `float` | Nein | Gemessener pH-Wert nach Mischen |
 | `notes` | `str` | Nein | Optionale Bemerkungen |

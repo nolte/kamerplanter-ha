@@ -5,7 +5,7 @@ audience:
   - ha-end-users
 content_mode: how-to
 track: user-docs
-last_updated: 2026-07-23
+last_updated: 2026-12-27
 ---
 # Setup
 
@@ -71,6 +71,19 @@ Enter the API key (`kp_` prefix) in the same step. In Light mode the key is opti
 
 For multi-tenant setups (for example community gardens), select the desired tenant from the list. For single users, HA skips this step.
 
+### Automatic Discovery on the Network
+
+A Kamerplanter backend can announce itself on your network. Home Assistant then shows it as discovered under **Settings** > **Devices & Services**. The dialog names the version and mode of the backend and suggests a URL.
+
+- **Check the URL:** The announcement does not say whether the backend uses HTTPS or a reverse proxy. The integration therefore suggests `https` for port 443 and `http` otherwise. Correct the URL in the dialog if it is wrong.
+- **Enter the API key:** In Light mode the dialog does not ask for a key.
+- **Fix errors:** If the URL is not reachable, the dialog shows an error. You correct the URL and try again.
+
+After that you select the tenant as in the manual setup.
+
+!!! info "Servers already set up"
+    Home Assistant does not offer a server again that you have already set up. Discovery never changes an existing entry. If your backend has moved, enter the new address via **Reconfigure**.
+
 ---
 
 ## Reauthentication & Reconfigure
@@ -83,6 +96,9 @@ The integration supports two correction flows, accessible via **Settings** > **I
 
     !!! tip "When is reauth triggered?"
         HA automatically detects when the API responds with `401 Unauthorized` and triggers the reauthentication prompt.
+
+    !!! warning "`403 Forbidden` is not a reauth case"
+        With `403` your API key is valid, but the account lacks access. A new key for the same account does not help then, and HA does not ask for one. If Kamerplanter refuses access to the whole tenant, you find the notice "No access to the Kamerplanter tenant" under **Settings** > **System** > **Repairs**. It disappears by itself once access works again. See [Troubleshooting](troubleshooting.md) for more.
 
 === "Reconfigure"
 
@@ -99,7 +115,7 @@ Configurable under **Settings** > **Integrations** > **Kamerplanter** > **Config
 | **Plant** | 300s | 120s | Plants, phases, dosages (also drives the Run coordinator) |
 | **Location** | 300s | 120s | Locations, tanks, fill levels |
 | **Alert** | 60s | 30s | Overdue tasks |
-| **Task** | 300s | 120s | Pending tasks |
+| **Task** | 300s | 120s | Open tasks (pending and started) |
 | **IPM** (Integrated Pest Management) | 120s | 60s | Pest pressure, waiting period, harvest safety |
 | **Weather** | 1800s | 600s | Per-site frost forecast |
 

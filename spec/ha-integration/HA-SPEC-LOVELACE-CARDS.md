@@ -55,11 +55,13 @@ setConfig(config) {
 }
 
 set hass(hass) {
-  // Beim ersten Aufruf: Entity-IDs sammeln
+  // Beim ersten Aufruf: Entity-IDs des konfigurierten Devices sammeln.
+  // Nie ueber ein ID-Praefix filtern: HA bildet die entity_id aus Geraetename
+  // und uebersetztem Entity-Namen, sie beginnt nicht mit "kp_".
   if (this._monitoredEntities.length === 0 && hass) {
-    this._monitoredEntities = Object.keys(hass.states).filter(
-      id => id.startsWith("sensor.kp_") || id.startsWith("binary_sensor.kp_")
-    );
+    this._monitoredEntities = Object.values(hass.entities || {})
+      .filter(ent => ent.device_id === this._config.device_id)
+      .map(ent => ent.entity_id);
   }
 
   // Change-Detection: Nur rendern wenn eigene Entities sich geaendert haben
@@ -119,19 +121,15 @@ set hass(hass) {
 
 ## 4. getGridOptions (Care Card)
 
-Die Care Card fehlt `getGridOptions()`. Ergaenzen:
+Die Care Card braucht `getGridOptions()`. Ihre Hoehe haengt vom Inhalt ab, deshalb `rows: "auto"`. Eine feste Zeilenzahl setzt in der Sections-View eine feste Hoehe; hoeherer Inhalt laeuft dann ueber und schiebt die Overlays des Bearbeitungsmodus in die Card.
 
 ```javascript
 getGridOptions() {
-  return {
-    columns: 6,
-    rows: 4,
-    min_columns: 3,
-    min_rows: 2,
-    max_rows: 8,
-  };
+  return { columns: 12, rows: "auto", min_columns: 6 };
 }
 ```
+
+Dasselbe gilt fuer alle Cards mit inhaltsabhaengiger Hoehe (Plant, Houseplant: 12 Spalten; Mix, Tank: 6 Spalten, jeweils `rows: "auto"`).
 
 ---
 
@@ -203,17 +201,20 @@ async def async_setup_entry(hass, entry):
             _LOGGER.debug("Registered Lovelace resource: %s", url_path)
 ```
 
-Damit sind die Cards unter `/kamerplanter/kamerplanter-care-card.js` erreichbar — der User muss sie nur noch als Resource im Dashboard eintragen:
+Damit sind die Cards unter `/kamerplanter/kamerplanter-care-card.js` erreichbar. Die Integration traegt sie zusaetzlich selbst als Lovelace-Resource (`type: module`) ein, wenn Lovelace im Storage-Modus laeuft. Im YAML-Resource-Modus ist die Liste schreibgeschuetzt; die Integration legt dann das Repair-Issue `lovelace_yaml_mode` mit den einzutragenden Zeilen an:
 
 ```yaml
-resources:
-  - url: /kamerplanter/kamerplanter-care-card.js
-    type: module
+lovelace:
+  resources:
+    - url: /kamerplanter/kamerplanter-care-card.js
+      type: module
 ```
+
+Das geteilte Modul `kamerplanter-card-common.js` wird statisch ausgeliefert, aber **nicht** als Resource registriert: die Cards laden es per ES-Import.
 
 ### 6.2 Standalone Cards (www/ im Repo-Root)
 
-Die Cards in `custom_components/kamerplanter/www/` (plant-card, tank-card, mix-card) werden vom User manuell nach `/config/www/` kopiert und als `/local/kamerplanter-plant-card.js` eingebunden. Dieses Pattern bleibt unveraendert.
+Alle Cards liegen in `custom_components/kamerplanter/www/` und werden von der Integration ausgeliefert und registriert. Ein manuelles Kopieren nach `/config/www/` ist nicht noetig.
 
 ---
 
