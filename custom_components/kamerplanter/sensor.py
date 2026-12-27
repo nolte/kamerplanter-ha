@@ -906,8 +906,8 @@ class PlantPhaseTimelineSensor(KpSensorBase):
     ) -> dict[str, Any] | None:
         """Name the next phase and, where the plan covers it, its planned weeks.
 
-        The name is the backend's successor in the plant's phase sequence. Only
-        when that is unknown does the nutrient plan's next entry stand in.
+        The name is the successor the backend resolved. When it names none, the
+        nutrient plan's next entry stands in.
         """
         entries = (plant.get("_nutrient_plan") or {}).get("phase_entries", [])
         name = plant.get("_next_phase")
@@ -970,8 +970,15 @@ class PlantNextPhaseSensor(KpSensorBase):
             self._update_from_history(resource)
 
     def _update_from_history(self, plant: dict[str, Any]) -> None:
-        """Take the successor the backend resolved from the phase sequence."""
-        self._attr_native_value = plant.get("_next_phase")
+        """Show the backend's successor, else the nutrient plan's next phase.
+
+        The backend names a successor only for plants with transition rules; for
+        a plant driven by a phase sequence it answers null today.
+        """
+        info = PlantPhaseTimelineSensor._resolve_next_phase(
+            plant, plant.get("current_phase")
+        )
+        self._attr_native_value = info["name"] if info else None
 
     async def async_added_to_hass(self) -> None:
         await CoordinatorEntity.async_added_to_hass(self)

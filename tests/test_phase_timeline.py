@@ -212,4 +212,21 @@ def test_plant_timeline_falls_back_to_the_plan_without_a_backend_successor() -> 
     )
 
     assert attrs["next_plan_phase"] == "flowering"
+
+
+def test_plant_timeline_without_any_successor_names_none() -> None:
     assert "next_plan_phase" not in _plant_attrs(_plant(next_phase=None))
+
+
+def test_plant_next_phase_falls_back_to_the_plan() -> None:
+    """The backend answers null for a sequence-driven plant; the plan stands in."""
+    plant = _plant(
+        [
+            {"phase_name": "vegetative", "week_start": 1, "week_end": 4},
+            {"phase_name": "fruiting", "week_start": 5, "week_end": 12},
+        ],
+        next_phase=None,
+    )
+    sensor = PlantNextPhaseSensor(_coord([plant]), _entry(), "p1", MagicMock())
+
+    assert sensor.native_value == "fruiting"

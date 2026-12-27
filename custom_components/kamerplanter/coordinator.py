@@ -401,8 +401,9 @@ class KamerplanterPlantCoordinator(KamerplanterCoordinator):
         except Exception:  # noqa: BLE001
             plant["_phase_history"] = []
 
-        # The successor comes from the backend's phase sequence; None when the
-        # read fails or the sequence ends here.
+        # The successor as the backend resolves it. None when the read fails,
+        # nothing follows, or the plant is driven by a phase sequence, for
+        # which the backend names no successor yet.
         try:
             current = await self.api.async_get_plant_current_phase(key)
             plant["_next_phase"] = current.get("next_phase")
