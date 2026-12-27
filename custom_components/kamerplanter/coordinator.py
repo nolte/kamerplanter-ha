@@ -39,7 +39,12 @@ from .const import (
     EVENT_IPM_ALERT,
     TANK_HOLDER_MARKER,
 )
-from .helpers import annotate_tasks_with_names, normalize_tasks, plant_display_name
+from .helpers import (
+    annotate_tasks_with_names,
+    drop_duplicate_care_tasks,
+    normalize_tasks,
+    plant_display_name,
+)
 
 # Pest pressure levels that trigger an IPM alert event.
 IPM_ALERT_LEVELS: frozenset[str] = frozenset({"high", "critical"})
@@ -72,6 +77,7 @@ async def _fetch_open_tasks(api: KamerplanterApi) -> list[dict[str, Any]]:
     # under a budget here.
     tasks = await api.async_get_open_tasks()
     normalize_tasks(tasks)
+    tasks = drop_duplicate_care_tasks(tasks)
     async with asyncio.timeout(10):
         await _annotate_tasks(api, tasks)
     return tasks

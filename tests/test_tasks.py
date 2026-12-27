@@ -28,6 +28,7 @@ from custom_components.kamerplanter.coordinator import (
 )
 from custom_components.kamerplanter.helpers import (
     annotate_tasks_with_names,
+    drop_duplicate_care_tasks,
     normalize_tasks,
 )
 from custom_components.kamerplanter.sensor import (
@@ -331,7 +332,7 @@ async def test_todo_completion_reports_missing_photo(hass, known: bool) -> None:
         )
 
     assert err.value.translation_key == "photo_required"
-    assert api.async_complete_task.await_count == (0 if known else 1)
+    api.async_complete_task.assert_awaited_once_with("a")
 
 
 @pytest.mark.parametrize(
@@ -359,3 +360,45 @@ async def test_calendar_event(hass, category: str | None, icon: str) -> None:
 
     assert [(e.summary, e.start) for e in events] == [(f"{icon} a", date(2026, 6, 11))]
     assert calendar.event is not None
+
+
+async def test_midnight_utc_due_is_a_calendar_day(hass, freezer) -> None:
+    """West of UTC a day-granular task keeps its day instead of the eve."""
+    await hass.config.async_set_time_zone("America/New_York")
+    freezer.move_to("2026-06-10T15:00:00+00:00")
+
+    [day, instant] = _normalized(
+        _task("day", "2026-06-10T00:00:00Z"), _task("instant", "2026-06-10T02:00:00Z")
+    )
+
+    assert (day["_due_on"], day["_days_overdue"]) == (date(2026, 6, 10), 0)
+    # A real instant still falls on its local day: 22:00 on 9 June.
+    assert (instant["_due_on"], instant["_days_overdue"]) == (date(2026, 6, 9), 1)
+
+
+def test_duplicate_care_reminders_collapse() -> None:
+    """Two open care reminders of one name count once; other tasks stay."""
+    tasks = _normalized(
+        _task(
+            "old", "2026-06-01T00:00:00Z", category="care_reminder", name="P — watering"
+        ),
+        _task(
+            "new",
+            "2026-06-01T00:00:00Z",
+            category="care_reminder",
+            name="P — watering",
+            entity_key="p1",
+        ),
+        _task("x", "2026-06-01T00:00:00Z", category="pruning", name="P — watering"),
+        _task("y", "2026-06-01T00:00:00Z", category="pruning", name="P — watering"),
+    )
+
+    assert [t["key"] for t in drop_duplicate_care_tasks(tasks)] == ["new", "x", "y"]
+
+
+def test_task_without_entity_type_links_to_a_known_plant() -> None:
+    """An old record without entity_type gets plant_key when its key is a plant."""
+    tasks = _normalized(_task("a", entity_key="p1"), _task("b", entity_key="tank-1"))
+    annotate_tasks_with_names(tasks, [{"key": "p1", "instance_id": "P-1"}])
+
+    assert [t.get("plant_key") for t in tasks] == ["p1", None]

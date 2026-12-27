@@ -142,14 +142,15 @@ async def test_complete_task_without_required_photo(hass, in_coordinator) -> Non
     assert err.value.translation_placeholders == {
         "task": "Check" if in_coordinator else "t"
     }
-    assert api.async_complete_task.await_count == (0 if in_coordinator else 1)
+    # The backend decides: the coordinator data may predate an uploaded photo.
+    api.async_complete_task.assert_awaited_once_with("t")
     coordinator.async_request_refresh.assert_not_awaited()
 
 
-async def test_complete_task_with_photo_attached(hass) -> None:
-    """A photo task that already has its photo can be completed."""
+async def test_complete_photo_task_the_backend_accepts(hass) -> None:
+    """A photo added since the last poll is not held against the task."""
     _entry, api, coordinator = await _setup_entry(hass)
-    coordinator.data = [{"key": "t", "requires_photo": True, "photo_refs": ["p"]}]
+    coordinator.data = [{"key": "t", "requires_photo": True}]
 
     await hass.services.async_call(
         DOMAIN, SERVICE_COMPLETE_TASK, {"task_key": "t"}, blocking=True

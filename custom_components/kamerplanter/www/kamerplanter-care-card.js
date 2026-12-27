@@ -492,7 +492,9 @@ class KamerplanterCareCard extends HTMLElement {
   /** Determine both sensor IDs: override, then registry, then English default. */
   _resolveEntities() {
     const resolve = (configured, translationKey, defaultId) =>
-      configured && configured !== defaultId
+      // The old editor saved the English default ID; keep it while it exists
+      // (it may belong to another hub than the first registry match).
+      configured && (configured !== defaultId || this._hass?.states?.[configured])
         ? configured
         : findEntityId(this._hass, "sensor", translationKey) || defaultId;
     this._entityDue = resolve(
