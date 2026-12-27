@@ -50,6 +50,8 @@ from .helpers import (
     drop_duplicate_care_tasks,
     normalize_tasks,
     parse_backend_datetime,
+    phase_entry_for_week,
+    phase_names_match,
     plant_display_name,
 )
 
@@ -160,18 +162,8 @@ def _group_active_plants(
     return by_location
 
 
-def _normalize_phase_name(name: str) -> str:
-    """Normalize phase name for comparison (lowercase, stripped)."""
-    return name.strip().lower()
-
-
-def _phase_names_match(a: str, b: str) -> bool:
-    """Check if two phase names refer to the same phase."""
-    return _normalize_phase_name(a) == _normalize_phase_name(b)
-
-
-def _calc_current_week(started_at_iso: str) -> int:
-    """Calculate current week number from phase start date (1-based).
+def _calc_current_week(started_at_iso: str | None) -> int:
+    """Calculate the week number since a start date (1-based).
 
     Falls back to week 1 when the timestamp is missing or malformed, so a bad
     ``current_phase_started_at`` never aborts a coordinator update.
@@ -183,53 +175,60 @@ def _calc_current_week(started_at_iso: str) -> int:
     return max(1, delta.days // 7 + 1)
 
 
-def _calc_effective_plan_week(
-    timeline: list[dict[str, Any]],
+def _calc_plan_week(
+    plan: dict[str, Any] | None,
     entries: list[dict[str, Any]],
+    phase_name: str | None,
+    phase_started_at: str | None,
 ) -> int | None:
-    """Calculate the effective plan week based on current phase + weeks into it."""
-    current_phase_name: str | None = None
-    current_phase_entered: str | None = None
+    """Return the plan week (1 = first week of the plan) of a plant or run.
+
+    The first week of the current phase in the plan plus the weeks spent in that
+    phase; an unknown phase start counts as the first week of the phase. A phase
+    that runs longer than planned moves on into the following weeks of the plan.
+    ``None`` when the plan has no entry for the phase.
+
+    Seasonal plans (``cycle_restart_from_sequence`` set) are keyed to calendar
+    weeks (W1 = January, W14 = April), so the ISO week applies there.
+    """
+    if plan and plan.get("cycle_restart_from_sequence") is not None:
+        return date.today().isocalendar().week
+    if not phase_name:
+        return None
+    for entry in entries:
+        if phase_names_match(entry.get("phase_name"), phase_name):
+            weeks_in_phase = _calc_current_week(phase_started_at) - 1
+            return entry.get("week_start", 0) + weeks_in_phase
+    return None
+
+
+def _current_timeline_phase(
+    timeline: list[dict[str, Any]],
+) -> tuple[str | None, str | None]:
+    """Return name and start of the current phase of a run's phase timeline."""
     for species in timeline:
         for phase in species.get("phases", []):
-            if phase.get("status") == "current":
-                current_phase_name = phase.get("phase_name")
-                current_phase_entered = phase.get("actual_entered_at")
-                break
-        if current_phase_name:
-            break
-
-    if not current_phase_name or not current_phase_entered:
-        return None
-
-    weeks_in_phase = _calc_current_week(current_phase_entered) - 1
-
-    phase_plan_start: int | None = None
-    for entry in entries:
-        if _phase_names_match(entry.get("phase_name", ""), current_phase_name):
-            ws = entry.get("week_start", 0)
-            if phase_plan_start is None or ws < phase_plan_start:
-                phase_plan_start = ws
-            break
-
-    if phase_plan_start is None:
-        return None
-
-    return phase_plan_start + weeks_in_phase
+            if phase.get("status") == "current" and phase.get("phase_name"):
+                return phase["phase_name"], phase.get("actual_entered_at")
+    return None, None
 
 
-def _filter_current_phase_entries(
-    entries: list[dict[str, Any]], current_week: int
-) -> list[dict[str, Any]]:
-    """Filter phase entries to only the one matching the current week."""
-    for entry in entries:
-        ws = entry.get("week_start", 0)
-        we = entry.get("week_end", 0)
-        if ws <= current_week < we:
-            return [entry]
-    if entries:
-        return [entries[-1]]
-    return []
+def _apply_run_plan_week(run: dict[str, Any]) -> int | None:
+    """Set the plan week and its phase entry on a run with plan and timeline.
+
+    Without a known plan week both stay unset. A week no entry covers keeps
+    showing the last entry of the plan.
+    """
+    entries = run.get("_phase_entries", [])
+    phase_name, entered_at = _current_timeline_phase(run["_timeline"])
+    week = _calc_plan_week(
+        run["_nutrient_plan"], entries, phase_name if entered_at else None, entered_at
+    )
+    if week is not None:
+        entry = phase_entry_for_week(entries, week, phase_name)
+        run["_current_week"] = week
+        run["_current_phase_entries"] = [entry] if entry else entries[-1:]
+    return week
 
 
 def tenant_access_issue_id(entry_id: str) -> str:
@@ -346,7 +345,6 @@ class KamerplanterPlantCoordinator(KamerplanterCoordinator):
     async def _enrich_plant(self, plant: dict[str, Any]) -> None:
         """Enrich a single plant with nutrient plan, dosages, and history."""
         key = plant["key"]
-        started = plant.get("current_phase_started_at")
 
         # Nutrient plan + phase entries
         try:
@@ -363,20 +361,19 @@ class KamerplanterPlantCoordinator(KamerplanterCoordinator):
             plant["_nutrient_plan"] = None
 
         # Current dosages (only if plan present)
-        # Seasonal plans (cycle_restart_from_sequence set) use ISO calendar
-        # week instead of weeks-since-phase-start, because their phase entries
-        # are keyed to calendar weeks (W1=Jan, W14=Apr, etc.).
-        # Fallback to week 1 when current_phase_started_at is missing
-        # (common for houseplants without explicit phase transitions).
+        # The backend matches the week against the phase entries, so it is the week
+        # of the plan. A phase the plan does not contain leaves only the weeks
+        # since planting, which the backend counts for a run as well.
         plan = plant.get("_nutrient_plan")
         if plan:
-            is_seasonal = plan.get("cycle_restart_from_sequence") is not None
-            if is_seasonal:
-                week = date.today().isocalendar().week
-            elif started:
-                week = _calc_current_week(started)
-            else:
-                week = 1
+            week = _calc_plan_week(
+                plan,
+                plan.get("phase_entries", []),
+                plant.get("current_phase"),
+                plant.get("current_phase_started_at"),
+            )
+            if week is None:
+                week = _calc_current_week(plant.get("planted_on"))
             try:
                 plant[
                     "_current_dosages"
@@ -540,19 +537,7 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                             primary["_phase_entries"] = entries
                         timeline = await self.api.async_get_run_phase_timeline(run_key)
                         primary["_timeline"] = timeline
-                        all_entries = primary.get("_phase_entries", [])
-                        is_seasonal = (
-                            plan and plan.get("cycle_restart_from_sequence") is not None
-                        )
-                        if is_seasonal:
-                            eff_week = date.today().isocalendar().week
-                        else:
-                            eff_week = _calc_effective_plan_week(timeline, all_entries)
-                        if eff_week is not None:
-                            primary["_current_week"] = eff_week
-                            primary["_current_phase_entries"] = (
-                                _filter_current_phase_entries(all_entries, eff_week)
-                            )
+                        _apply_run_plan_week(primary)
                         loc["_primary_run"] = primary
 
                 # Expose every HA-published tank as a standalone device, decoupled
@@ -712,17 +697,7 @@ class KamerplanterRunCoordinator(KamerplanterCoordinator):
             run["_phase_entries"] = entries
         timeline = await self.api.async_get_run_phase_timeline(key)
         run["_timeline"] = timeline
-        all_entries = run.get("_phase_entries", [])
-        is_seasonal = plan and plan.get("cycle_restart_from_sequence") is not None
-        if is_seasonal:
-            eff_week = date.today().isocalendar().week
-        else:
-            eff_week = _calc_effective_plan_week(timeline, all_entries)
-        if eff_week is not None:
-            run["_current_week"] = eff_week
-            run["_current_phase_entries"] = _filter_current_phase_entries(
-                all_entries, eff_week
-            )
+        eff_week = _apply_run_plan_week(run)
         try:
             channels = await self.api.async_get_run_active_channels(key, eff_week)
             run["_active_channels"] = channels

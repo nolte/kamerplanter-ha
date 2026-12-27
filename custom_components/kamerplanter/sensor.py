@@ -43,6 +43,7 @@ from .helpers import (
     run_schedule_next_dates,
     method_params_volume,
     parse_backend_datetime,
+    phase_entry_weeks,
     plant_display_name,
     watering_deferral_attributes,
 )
@@ -892,10 +893,9 @@ class PlantPhaseTimelineSensor(KpSensorBase):
         for entry in plan.get("phase_entries", plan.get("entries", [])):
             pn = entry.get("phase_name", "")
             if pn.lower() == current_phase.lower():
-                ws = entry.get("week_start", 0)
-                we = entry.get("week_end", 0)
-                if we > ws:
-                    return (we - ws) * 7
+                weeks = phase_entry_weeks(entry)
+                if weeks:
+                    return weeks * 7
         return None
 
     @staticmethod
@@ -912,10 +912,7 @@ class PlantPhaseTimelineSensor(KpSensorBase):
         for entry in entries:
             pn = entry.get("phase_name", "")
             if found_current and pn.lower() != current_phase.lower():
-                ws = entry.get("week_start", 0)
-                we = entry.get("week_end", 0)
-                weeks = we - ws if we > ws else 0
-                return {"name": pn, "weeks": weeks}
+                return {"name": pn, "weeks": phase_entry_weeks(entry)}
             if pn.lower() == current_phase.lower():
                 found_current = True
         # Fallback: standard phase sequence
