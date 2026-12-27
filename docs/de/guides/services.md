@@ -65,7 +65,7 @@ data:
 |-----------|---------|-------------|
 | `entity_id` | Ja | Mix-Sensor des Kanals |
 | `volume_liters` | Nein | Gießmenge in Litern. Ohne Angabe gilt das Volumen aus dem Nährplan |
-| `application_method` | Nein | `drench`, `foliar`, `fertigation`, `top_dress` oder `any` |
+| `application_method` | Nein | `drench`, `foliar`, `fertigation`, `top_dress` oder `any`. Ohne Angabe gilt die Methode des Kanals, bei unbekanntem Kanal `drench` |
 | `measured_ec_ms` | Nein | Gemessener EC-Wert (mS/cm) |
 | `measured_ph` | Nein | Gemessener pH-Wert |
 | `notes` | Nein | Freitext-Notiz zum Gießereignis |
@@ -96,6 +96,9 @@ data:
 |-----------|---------|-------------|
 | `notification_key` | Ja | Key der Benachrichtigung |
 | `action` | Nein | `confirmed` (Standard) bestätigt die Pflege. `skipped` verwirft nur die Benachrichtigung |
+
+!!! note "Nur eigene Benachrichtigungen"
+    Das Backend findet nur Benachrichtigungen, die an das Konto des API-Schlüssels gerichtet sind. Für die Benachrichtigung eines anderen Kontos bekommst du die Meldung, dass sie nicht gefunden wurde.
 
 !!! warning "`skipped` überspringt keine Aufgabe"
     Mit `skipped` bleibt die Pflege-Aufgabe offen und fällig. Um eine Aufgabe wirklich zu überspringen, nutze [`skip_task`](#kamerplanterskip_task).

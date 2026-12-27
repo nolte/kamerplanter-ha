@@ -65,7 +65,7 @@ data:
 |-----------|----------|------------|
 | `entity_id` | Yes | Channel mix sensor |
 | `volume_liters` | No | Watering volume in liters. Defaults to the volume from the nutrient plan |
-| `application_method` | No | `drench`, `foliar`, `fertigation`, `top_dress`, or `any` |
+| `application_method` | No | `drench`, `foliar`, `fertigation`, `top_dress`, or `any`. Defaults to the channel's own method, or `drench` when the channel is unknown |
 | `measured_ec_ms` | No | Measured EC value (mS/cm) |
 | `measured_ph` | No | Measured pH value |
 | `notes` | No | Free-text note for the watering event |
@@ -96,6 +96,9 @@ data:
 |-----------|----------|------------|
 | `notification_key` | Yes | Notification key |
 | `action` | No | `confirmed` (default) confirms the care. `skipped` only dismisses the notification |
+
+!!! note "Own notifications only"
+    The backend only finds notifications addressed to the account the API key belongs to. For a notification of another account you get a message that it was not found.
 
 !!! warning "`skipped` does not skip a task"
     With `skipped` the care task stays open and due. To really skip a task, use [`skip_task`](#kamerplanterskip_task).

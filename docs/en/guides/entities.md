@@ -28,7 +28,7 @@ The integration creates entities for you. You get one set per selected plant, lo
 | Days in Phase | `days_in_phase` | Days in current phase | `14` |
 | Nutrient Plan | `nutrient_plan` | Name of the assigned nutrient plan | `Bloom Week 3` |
 | Phase Timeline | `phase_timeline` | Phase progression with attributes | see [Templates](automations.md#accessing-phase-attributes-via-jinja2-templates) |
-| Next Phase | `next_phase` | Next planned phase | `ripening` |
+| Next Phase | `next_phase` | Successor in the plant's phase sequence in the backend | `ripening` |
 | Days Until Watering | `days_until_watering` | Days until next watering | `2` |
 | Active Channels | `active_channels` | Number of active nutrient channels | `2` |
 | *Name of the channel* | `channel_mix` | Fertilizers in the channel. Attributes: amount per fertilizer (ml/L), `current_week`, `volume_liters` | `3` |
