@@ -679,8 +679,15 @@ class PlantDaysUntilWateringSensor(KpSensorBase):
 
     @property
     def available(self) -> bool:
-        """The state is only as current as the tasks it is read from."""
-        return super().available and self._task_coordinator.last_update_success
+        """The state is only as current as the data it is read from."""
+        return (
+            super().available
+            and self._task_coordinator.last_update_success
+            and not (
+                (self.extra_state_attributes or {}).get("source") == "run_schedule"
+                and not self._run_coordinator.last_update_success
+            )
+        )
 
     async def async_added_to_hass(self) -> None:
         """Follow the task and the run coordinator as well."""

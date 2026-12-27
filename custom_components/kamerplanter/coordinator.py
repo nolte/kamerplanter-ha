@@ -134,9 +134,11 @@ def _last_confirmed_day(history: list[dict[str, Any]]) -> str | None:
     A snoozed or skipped reminder is in the history too, but nothing was done.
     """
     for entry in history:
-        if entry.get("action") == "confirmed":
-            confirmed = parse_backend_datetime(entry.get("confirmed_at"))
-            return dt_util.as_local(confirmed).date().isoformat() if confirmed else None
+        confirmed = entry.get("action") == "confirmed" and parse_backend_datetime(
+            entry.get("confirmed_at")
+        )
+        if confirmed:
+            return dt_util.as_local(confirmed).date().isoformat()
     return None
 
 

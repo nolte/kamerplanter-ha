@@ -286,6 +286,19 @@ def test_plant_takes_the_date_of_its_run_schedule(
     assert sensor.native_value == (day and day - 11)
 
 
+def test_a_failed_run_read_only_affects_run_dates() -> None:
+    runs = _coord([_run("r1", "2026-06-13")])
+    plant = _in_runs(("r1", "active"))
+    from_run = _update(_plant_sensor(_tasks(), plant, runs))
+    from_task = _update(_plant_sensor(_tasks(_care_task(14)), plant, runs))
+    assert from_run.available and from_task.available
+
+    runs.last_update_success = False
+
+    assert not from_run.available
+    assert from_task.available
+
+
 # --- Run: watering schedule ---
 
 
