@@ -11,7 +11,7 @@ from aiohttp import ClientSession
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -43,6 +43,7 @@ from .coordinator import (
     KamerplanterWeatherCoordinator,
 )
 from .helpers import (
+    async_complete_task,
     resolve_entry_id,
     resolve_plant_channel,
     resolve_tank_key,
@@ -754,7 +755,13 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         _LOGGER.info("%s task %s", action.capitalize(), task_key)
 
         try:
-            result = await getattr(api, api_method)(task_key)
+            if action == "complete":
+                task_coord = runtime_data.coordinators.get("tasks")
+                result = await async_complete_task(
+                    api, task_coord.data if task_coord else None, task_key
+                )
+            else:
+                result = await getattr(api, api_method)(task_key)
             _LOGGER.info(
                 "Task %s %sed: status=%s",
                 task_key,
@@ -763,6 +770,9 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             )
             for coordinator in runtime_data.coordinators.values():
                 await coordinator.async_request_refresh()
+        except ServiceValidationError:
+            # Already a translated message for the user, not a failure to log.
+            raise
         except Exception as err:
             _LOGGER.exception("Failed to %s task %s", action, task_key)
             raise HomeAssistantError(

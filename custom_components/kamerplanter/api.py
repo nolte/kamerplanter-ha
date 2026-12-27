@@ -7,7 +7,13 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout
+from aiohttp import (
+    ClientError,
+    ClientResponse,
+    ClientResponseError,
+    ClientSession,
+    ClientTimeout,
+)
 
 # Per-request timeout for the HTTP client. Coordinator paths set their own
 # `asyncio.timeout`; this guards direct callers (service handlers) where no
@@ -32,6 +38,15 @@ _TASK_MAX_PAGES = 10
 # Budget per page read. The task coordinator sets no budget around the whole
 # paged read, so each page is bounded on its own.
 _TASK_PAGE_TIMEOUT = ClientTimeout(total=10)
+
+# Statuses that count as open work. ``GET /tasks`` accepts one status per call,
+# so each is read on its own. ``pending`` comes first: a task started between
+# the two reads then shows up in both (and is deduplicated) instead of neither.
+_OPEN_TASK_STATUSES: tuple[str, ...] = ("pending", "in_progress")
+
+# The backend rejects completing a photo task with the generic
+# ``VALIDATION_ERROR`` code, so only the message tells the case apart.
+_PHOTO_REQUIRED_MESSAGE = "requires at least one photo"
 
 
 def _without_suggestions(tasks: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -63,6 +78,27 @@ class KamerplanterNotFoundError(KamerplanterConnectionError):
     keep treating a 404 as a (recoverable) connection-class error, while
     callers that care about the distinction can catch it specifically.
     """
+
+
+class KamerplanterValidationError(KamerplanterConnectionError):
+    """The backend rejected the request content (HTTP 422).
+
+    Subclasses ``KamerplanterConnectionError`` for the same reason as
+    ``KamerplanterNotFoundError``.
+    """
+
+
+class KamerplanterPhotoRequiredError(KamerplanterValidationError):
+    """A task cannot be completed because it still lacks its required photo."""
+
+
+async def _error_message(resp: ClientResponse) -> str:
+    """Return the ``message`` of a backend error body, or an empty string."""
+    try:
+        body = await resp.json(content_type=None)
+    except ValueError:
+        return ""
+    return str(body.get("message") or "") if isinstance(body, dict) else ""
 
 
 def _require_task_list(payload: Any) -> list[dict[str, Any]]:
@@ -140,6 +176,11 @@ class KamerplanterApi:
                     raise KamerplanterAuthError("Insufficient permissions")
                 if resp.status == 404:
                     raise KamerplanterNotFoundError(f"Not found: {url}")
+                if resp.status == 422:
+                    raise KamerplanterValidationError(
+                        f"HTTP 422 from Kamerplanter at {url}: "
+                        f"{await _error_message(resp)}"
+                    )
                 resp.raise_for_status()
                 # POST actions (task start/complete/skip, fills) may answer with
                 # 204 No Content or a body lacking a JSON content-type. Treat
@@ -387,8 +428,19 @@ class KamerplanterApi:
         """Fetch all planting runs."""
         return await self._request("GET", f"{self._tenant_prefix}/planting-runs")
 
-    async def async_get_pending_tasks(self) -> list[dict[str, Any]]:
-        """Fetch pending tasks."""
+    async def async_get_open_tasks(self) -> list[dict[str, Any]]:
+        """Fetch all open tasks: pending ones and those already started."""
+        tasks: list[dict[str, Any]] = []
+        for status in _OPEN_TASK_STATUSES:
+            tasks.extend(await self._async_read_tasks(status))
+        # The collection can change between two reads; a task that shifted
+        # onto the next page or was started meanwhile must not appear twice.
+        # The later read wins, so it carries the newer status.
+        unique = {task.get("key", id(task)): task for task in tasks}
+        return _without_suggestions(list(unique.values()))
+
+    async def _async_read_tasks(self, status: str) -> list[dict[str, Any]]:
+        """Read every page of the tasks in one ``status``."""
         # Page through the whole collection before filtering: the backend
         # caps a page (default 50), so suggestions would otherwise take the
         # places of real tasks in the single page read.
@@ -398,7 +450,7 @@ class KamerplanterApi:
                 "GET",
                 f"{self._tenant_prefix}/tasks",
                 params={
-                    "status": "pending",
+                    "status": status,
                     "limit": _TASK_PAGE_SIZE,
                     "offset": page_index * _TASK_PAGE_SIZE,
                 },
@@ -410,14 +462,12 @@ class KamerplanterApi:
                 break
         else:
             _LOGGER.warning(
-                "Kamerplanter returned more than %d pending tasks; "
+                "Kamerplanter returned more than %d %s tasks; "
                 "the task list is truncated",
                 _TASK_MAX_PAGES * _TASK_PAGE_SIZE,
+                status,
             )
-        # The collection can change between two page reads; a task that
-        # shifted onto the next page must not appear twice.
-        unique = {task.get("key", id(task)): task for task in tasks}
-        return _without_suggestions(list(unique.values()))
+        return tasks
 
     async def async_get_runs_by_location(
         self, location_key: str
@@ -465,11 +515,6 @@ class KamerplanterApi:
             "GET", f"{self._tenant_prefix}/care-reminders/dashboard"
         )
 
-    async def async_get_overdue_tasks(self) -> list[dict[str, Any]]:
-        """Fetch overdue tasks."""
-        tasks = await self._request("GET", f"{self._tenant_prefix}/tasks/overdue")
-        return _without_suggestions(_require_task_list(tasks))
-
     async def async_start_task(self, task_key: str) -> dict[str, Any]:
         """Mark a task as started via the start endpoint."""
         return await self._request(
@@ -479,12 +524,21 @@ class KamerplanterApi:
         )
 
     async def async_complete_task(self, task_key: str) -> dict[str, Any]:
-        """Mark a task as completed via the complete endpoint."""
-        return await self._request(
-            "POST",
-            f"{self._tenant_prefix}/tasks/{task_key}/complete",
-            json={},
-        )
+        """Mark a task as completed via the complete endpoint.
+
+        Raises ``KamerplanterPhotoRequiredError`` when the task still needs a
+        photo, which this client cannot supply.
+        """
+        try:
+            return await self._request(
+                "POST",
+                f"{self._tenant_prefix}/tasks/{task_key}/complete",
+                json={},
+            )
+        except KamerplanterValidationError as err:
+            if _PHOTO_REQUIRED_MESSAGE in str(err):
+                raise KamerplanterPhotoRequiredError(str(err)) from err
+            raise
 
     async def async_skip_task(self, task_key: str) -> dict[str, Any]:
         """Mark a task as skipped via the skip endpoint."""

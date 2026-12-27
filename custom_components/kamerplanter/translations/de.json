@@ -371,6 +371,11 @@
       }
     }
   },
+  "exceptions": {
+    "photo_required": {
+      "message": "Die Aufgabe „{task}“ erfordert ein Foto. Home Assistant kann keines hochladen, schließe die Aufgabe daher in Kamerplanter ab."
+    }
+  },
   "issues": {
     "lovelace_yaml_mode": {
       "title": "Kamerplanter-Cards muessen manuell registriert werden",

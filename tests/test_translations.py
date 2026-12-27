@@ -67,3 +67,10 @@ def test_task_service_icons_present() -> None:
     icons = _load("icons.json")["services"]
     for key in ("start_task", "complete_task", "skip_task"):
         assert key in icons and "service" in icons[key]
+
+
+def test_photo_required_error_is_translated() -> None:
+    """The photo error names the task in every language."""
+    for name in ("strings.json", "translations/en.json", "translations/de.json"):
+        message = _load(name)["exceptions"]["photo_required"]["message"]
+        assert "{task}" in message

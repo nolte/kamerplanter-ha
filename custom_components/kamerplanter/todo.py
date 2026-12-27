@@ -18,6 +18,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import EVENT_TASK_COMPLETED
 from .coordinator import KamerplanterTaskCoordinator
 from .entity import server_device_info
+from .helpers import async_complete_task
 
 PARALLEL_UPDATES = 1  # Serialize task completions
 
@@ -37,7 +38,7 @@ async def async_setup_entry(
 
 
 class KamerplanterTodoList(CoordinatorEntity, TodoListEntity):
-    """Kamerplanter pending tasks as a Todo list."""
+    """Kamerplanter open tasks (pending and in progress) as a Todo list."""
 
     _attr_has_entity_name = True
     _attr_icon = "mdi:clipboard-check-outline"
@@ -88,7 +89,7 @@ class KamerplanterTodoList(CoordinatorEntity, TodoListEntity):
                     uid=task["key"],
                     summary=summary,
                     description="\n".join(desc_parts) if desc_parts else None,
-                    due=task.get("due_date"),
+                    due=task["_due_on"],
                     status=TodoItemStatus.NEEDS_ACTION,
                 )
             )
@@ -97,7 +98,7 @@ class KamerplanterTodoList(CoordinatorEntity, TodoListEntity):
     async def async_update_todo_item(self, item: TodoItem) -> None:
         """Mark a task as completed (HA-NFR-003: immediate state propagation)."""
         if item.uid and item.status == TodoItemStatus.COMPLETED:
-            await self._api.async_complete_task(item.uid)
+            await async_complete_task(self._api, self.coordinator.data, item.uid)
 
             # Fire event for cross-platform communication (HA-NFR-005)
             self.hass.bus.async_fire(

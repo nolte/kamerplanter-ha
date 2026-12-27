@@ -169,7 +169,7 @@ async def test_plant_coordinator_no_filter_without_feature(hass) -> None:
 async def test_alert_coordinator_success(hass) -> None:
     """Test successful alert coordinator update."""
     api = MagicMock(spec=KamerplanterApi)
-    api.async_get_overdue_tasks = AsyncMock(return_value=[])
+    api.async_get_open_tasks = AsyncMock(return_value=[])
 
     entry = MagicMock()
     entry.options = {}
@@ -184,7 +184,7 @@ async def test_task_coordinator_success(hass) -> None:
     """Test successful task coordinator update."""
     tasks = load_fixture("tasks_pending.json")
     api = MagicMock(spec=KamerplanterApi)
-    api.async_get_pending_tasks = AsyncMock(return_value=tasks)
+    api.async_get_open_tasks = AsyncMock(return_value=tasks)
 
     entry = MagicMock()
     entry.options = {}
@@ -219,7 +219,7 @@ async def test_task_coordinator_resolves_readable_names(hass) -> None:
         }
     ]
     api = MagicMock(spec=KamerplanterApi)
-    api.async_get_pending_tasks = AsyncMock(return_value=tasks)
+    api.async_get_open_tasks = AsyncMock(return_value=tasks)
     api.async_get_plants = AsyncMock(return_value=plants)
 
     entry = MagicMock()

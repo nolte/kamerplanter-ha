@@ -12,8 +12,13 @@ import logging
 import re
 import unicodedata
 from collections.abc import Mapping, MutableMapping, Sequence
+from datetime import date, datetime, time, timezone
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
+
+from .api import KamerplanterApi, KamerplanterPhotoRequiredError
 from .const import DOMAIN
 
 if TYPE_CHECKING:  # pragma: no cover — imports needed only for typing
@@ -292,12 +297,14 @@ def resolve_task_plant_name(
 ) -> str | None:
     """Resolve the readable plant name a task refers to, or ``None``.
 
-    Strategy 1: match ``entity_key`` (the plant instance key) against the index.
+    Strategy 1: match ``entity_key`` against the index, unless ``entity_type``
+    says the key belongs to something other than a plant instance.
     Strategy 2: match the head token of the raw task name (the embedded code
     slug) against the index.
     """
     entity_key = str(task.get("entity_key") or "").strip()
-    if entity_key and entity_key in index:
+    is_plant = task.get("entity_type") in (None, "", "plant_instance")
+    if is_plant and entity_key and entity_key in index:
         return index[entity_key]["name"]
 
     raw = str(task.get("name") or task.get("name_de") or "")
@@ -377,14 +384,152 @@ def annotate_tasks_with_names(
     list; unresolved tasks keep their raw backend name.
     """
     index = build_plant_name_index(plants)
+    plants_by_key = {
+        str(plant.get("key"))
+        for plant in plants or []
+        if isinstance(plant, Mapping) and plant.get("key")
+    }
     for task in tasks or []:
         if not isinstance(task, MutableMapping):
             continue
         plant_name = resolve_task_plant_name(task, index)
         if plant_name:
             task["plant_name"] = plant_name
+        # Old records carry no ``entity_type``; a key that names a known plant
+        # links the task to it, as the name resolution above assumes too.
+        entity_key = str(task.get("entity_key") or "").strip()
+        if not task.get("entity_type") and entity_key in plants_by_key:
+            task["plant_key"] = entity_key
         task["_display_name"] = resolve_task_display_name(task, index)
         # Concrete care activity ("watering", "pest_check", ...) so the aggregate
         # task sensors / care card can show it instead of the generic
         # ``category == "care_reminder"`` every care task carries.
         task["_activity"] = resolve_task_activity(task)
+
+
+# ---------------------------------------------------------------------------
+# Task normalization
+# ---------------------------------------------------------------------------
+
+# Task attribute that names the linked element, per backend ``entity_type``.
+# The other types (``planting_run``, ``tank``, ``garden_object``) are left out on
+# purpose: such a task concerns neither one plant nor one location.
+_TASK_ENTITY_KEY_FIELDS: dict[str, str] = {
+    "plant_instance": "plant_key",
+    "location": "location_key",
+}
+
+
+def _parse_due(value: Any) -> datetime | None:
+    """Parse a backend due timestamp into an aware UTC datetime.
+
+    Timestamps without an offset (old records) are UTC. Missing or malformed
+    values yield ``None``.
+    """
+    if not isinstance(value, str):
+        return None
+    try:
+        due = datetime.fromisoformat(value)
+        if due.tzinfo is None:
+            return due.replace(tzinfo=timezone.utc)
+        return due.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _due_day(due_utc: datetime) -> date:
+    """Return the calendar day a task is due on.
+
+    The backend stamps day-granular tasks (care reminders) at midnight UTC;
+    that is a calendar day, not an instant, so it is kept as is. Converting it
+    would move it to the previous day in every time zone west of UTC.
+    """
+    if due_utc.time() == time.min:
+        return due_utc.date()
+    return dt_util.as_local(due_utc).date()
+
+
+def normalize_tasks(tasks: Sequence[MutableMapping[str, Any]] | None) -> None:
+    """Add the derived fields all task consumers read, in place.
+
+    - ``_due_at``: due time as an aware datetime in the HA time zone, or ``None``
+    - ``_due_on``: the calendar day the task is due on (see ``_due_day``), or
+      ``None``
+    - ``_days_overdue``: whole local days past due (0 = due today, negative =
+      upcoming), or ``None`` without a due date
+    - ``plant_key`` / ``location_key``: only when the task is linked to one
+
+    ``_days_overdue`` belongs in the data rather than in the consumers: the
+    coordinators only notify on changed data, so without it nothing would
+    re-classify a task when the day changes.
+    """
+    today = dt_util.now().date()
+    for task in tasks or []:
+        due_utc = _parse_due(task.get("due_date"))
+        due_at = dt_util.as_local(due_utc) if due_utc else None
+        due_on = _due_day(due_utc) if due_utc else None
+        task["_due_at"] = due_at
+        task["_due_on"] = due_on
+        task["_days_overdue"] = (today - due_on).days if due_on else None
+
+        key_field = _TASK_ENTITY_KEY_FIELDS.get(task.get("entity_type") or "")
+        if key_field and task.get("entity_key"):
+            task[key_field] = task["entity_key"]
+
+
+def drop_duplicate_care_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep one care reminder per task name, mirroring the backend safety net.
+
+    Old data can hold two open care reminders for the same plant and reminder
+    type. The backend collapses them on ``/tasks/overdue`` and in its task
+    queue (``_deduplicate_care_tasks``) but not on ``GET /tasks``. Like the
+    backend, prefer the task linked to an element, then the later due date.
+    Expects normalized tasks.
+    """
+
+    def rank(task: dict[str, Any]) -> tuple[bool, float]:
+        due_at = task["_due_at"]
+        return (bool(task.get("entity_key")), due_at.timestamp() if due_at else 0.0)
+
+    best: dict[str, dict[str, Any]] = {}
+    for task in tasks:
+        if task.get("category") != "care_reminder":
+            continue
+        name = str(task.get("name") or "")
+        if name not in best or rank(task) > rank(best[name]):
+            best[name] = task
+    return [
+        task
+        for task in tasks
+        if task.get("category") != "care_reminder"
+        or best[str(task.get("name") or "")] is task
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Task completion
+# ---------------------------------------------------------------------------
+
+
+async def async_complete_task(
+    api: KamerplanterApi,
+    tasks: Sequence[Mapping[str, Any]] | None,
+    task_key: str,
+) -> dict[str, Any]:
+    """Complete a task, reporting a missing photo as a translated error.
+
+    The integration cannot upload photos. The backend decides: the coordinator
+    data can be minutes old, and the photo may have been added meanwhile.
+    ``tasks`` (the coordinator data) only supplies the readable task name.
+    """
+    try:
+        return await api.async_complete_task(task_key)
+    except KamerplanterPhotoRequiredError as err:
+        task = next((t for t in tasks or [] if t.get("key") == task_key), {})
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="photo_required",
+            translation_placeholders={
+                "task": str(task.get("_display_name") or task.get("name") or task_key)
+            },
+        ) from err

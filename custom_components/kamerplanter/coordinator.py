@@ -39,7 +39,12 @@ from .const import (
     EVENT_IPM_ALERT,
     TANK_HOLDER_MARKER,
 )
-from .helpers import annotate_tasks_with_names, plant_display_name
+from .helpers import (
+    annotate_tasks_with_names,
+    drop_duplicate_care_tasks,
+    normalize_tasks,
+    plant_display_name,
+)
 
 # Pest pressure levels that trigger an IPM alert event.
 IPM_ALERT_LEVELS: frozenset[str] = frozenset({"high", "critical"})
@@ -60,6 +65,22 @@ async def _annotate_tasks(api: KamerplanterApi, tasks: list[dict[str, Any]]) -> 
         _LOGGER.debug("Could not load plants for task name resolution")
         plants = []
     annotate_tasks_with_names(tasks, plants)
+
+
+async def _fetch_open_tasks(api: KamerplanterApi) -> list[dict[str, Any]]:
+    """Read all open tasks and enrich them for the entities.
+
+    Single entry point for task data, shared by the task and alert coordinators
+    so both classify due dates the same way.
+    """
+    # The API client bounds each page read itself, so only the annotation runs
+    # under a budget here.
+    tasks = await api.async_get_open_tasks()
+    normalize_tasks(tasks)
+    tasks = drop_duplicate_care_tasks(tasks)
+    async with asyncio.timeout(10):
+        await _annotate_tasks(api, tasks)
+    return tasks
 
 
 async def _fetch_published_keys(
@@ -505,7 +526,11 @@ class KamerplanterLocationCoordinator(DataUpdateCoordinator[list[dict[str, Any]]
 
 
 class KamerplanterAlertCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
-    """Coordinator for alerts (derived from overdue tasks)."""
+    """Coordinator for alerts: open tasks due before today, oldest first.
+
+    Derived from the open tasks instead of ``GET /tasks/overdue``, which omits
+    started tasks and lists a task due earlier today as overdue already.
+    """
 
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, api: KamerplanterApi
@@ -523,10 +548,11 @@ class KamerplanterAlertCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
         try:
-            async with asyncio.timeout(10):
-                tasks = await self.api.async_get_overdue_tasks()
-                await _annotate_tasks(self.api, tasks)
-                return tasks
+            tasks = await _fetch_open_tasks(self.api)
+            return sorted(
+                (task for task in tasks if (task["_days_overdue"] or 0) > 0),
+                key=lambda task: task["_due_at"],
+            )
         except TimeoutError as err:
             raise UpdateFailed("API request timed out") from err
         except KamerplanterAuthError as err:
@@ -641,7 +667,7 @@ class KamerplanterRunCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
 
 class KamerplanterTaskCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
-    """Coordinator for pending tasks."""
+    """Coordinator for open tasks (pending and in progress)."""
 
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, api: KamerplanterApi
@@ -659,12 +685,7 @@ class KamerplanterTaskCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
         try:
-            # The pending list is read page by page and bounds each page
-            # read itself, so only the annotation runs under a budget here.
-            tasks = await self.api.async_get_pending_tasks()
-            async with asyncio.timeout(10):
-                await _annotate_tasks(self.api, tasks)
-            return tasks
+            return await _fetch_open_tasks(self.api)
         except TimeoutError as err:
             raise UpdateFailed("API request timed out") from err
         except KamerplanterAuthError as err:
