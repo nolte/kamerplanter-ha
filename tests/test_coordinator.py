@@ -235,3 +235,12 @@ async def test_task_coordinator_resolves_readable_names(hass) -> None:
     assert result[0]["plant_name"] == "Einblatt"
     assert result[0]["_display_name"] == "Einblatt — watering"
     assert "SPATH-0617-XUB" not in result[0]["_display_name"]
+
+
+def test_calc_current_week_counts_utc_calendar_days(freezer) -> None:
+    """The week changes at UTC midnight, as in the backend and its web UI."""
+    freezer.move_to("2026-12-27T10:00:00+00:00")
+    # 6 days 16 hours ago, but the seventh calendar day.
+    assert _calc_current_week("2026-12-20T18:00:00+00:00") == 2
+    assert _calc_current_week("2026-12-21T00:00:00+00:00") == 1
+    assert _calc_current_week("2026-12-20") == 2

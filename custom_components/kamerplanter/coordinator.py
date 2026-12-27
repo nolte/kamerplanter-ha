@@ -165,14 +165,16 @@ def _group_active_plants(
 def _calc_current_week(started_at_iso: str | None) -> int:
     """Calculate the week number since a start date (1-based).
 
-    Falls back to week 1 when the timestamp is missing or malformed, so a bad
-    ``current_phase_started_at`` never aborts a coordinator update.
+    Counts UTC calendar days, as the backend and its web UI do, so the week
+    changes at the same moment everywhere. Falls back to week 1 when the
+    timestamp is missing or malformed, so a bad ``current_phase_started_at``
+    never aborts a coordinator update.
     """
     started = parse_backend_datetime(started_at_iso)
     if started is None:
         return 1
-    delta = datetime.now(tz=timezone.utc) - started
-    return max(1, delta.days // 7 + 1)
+    days = (datetime.now(tz=timezone.utc).date() - started.date()).days
+    return max(1, days // 7 + 1)
 
 
 def _calc_plan_week(
@@ -195,7 +197,7 @@ def _calc_plan_week(
         return date.today().isocalendar().week
     if not phase_name:
         return None
-    for entry in entries:
+    for entry in sorted(entries, key=lambda e: e.get("sequence_order", 0)):
         if phase_names_match(entry.get("phase_name"), phase_name):
             weeks_in_phase = _calc_current_week(phase_started_at) - 1
             return entry.get("week_start", 0) + weeks_in_phase
