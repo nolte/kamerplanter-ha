@@ -489,6 +489,9 @@
     },
     "confirm_care_failed": {
       "message": "Failed to process care notification {notification}: {error}"
+    },
+    "confirm_care_not_found": {
+      "message": "Care notification {notification} was not found. The backend only finds notifications addressed to the account the API key belongs to."
     }
   },
   "selector": {

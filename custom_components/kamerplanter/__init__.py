@@ -20,6 +20,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import (
     KamerplanterApi,
+    KamerplanterNotFoundError,
     KamerplanterPermissionError,
     KamerplanterTenantAccessError,
 )
@@ -688,6 +689,8 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         # Resolve dosages and volume from plant coordinator
         fertilizers_used: list[dict[str, object]] = []
         volume_liters: float | None = call.data.get("volume_liters")
+        # The channel names how it is applied; "drench" only without a match.
+        channel_method: str | None = None
         plant_coord = runtime_data.coordinators.get("plants")
 
         if plant_coord and plant_coord.data:
@@ -703,6 +706,9 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                             continue
                         if not channel_id:
                             channel_id = ch_id
+                        # "any" describes a channel, not one application.
+                        if ch.get("application_method") != "any":
+                            channel_method = ch.get("application_method")
                         for dosage in ch.get("dosages", []):
                             ml = dosage.get("ml_per_liter")
                             fert_key = dosage.get("fertilizer_key")
@@ -729,7 +735,9 @@ async def _async_register_services(hass: HomeAssistant) -> None:
 
         # Build watering log payload
         payload: dict[str, object] = {
-            "application_method": call.data.get("application_method", "drench"),
+            "application_method": call.data.get("application_method")
+            or channel_method
+            or "drench",
             "volume_liters": volume_liters,
             "plant_keys": [plant_key],
             "channel_id": channel_id,
@@ -817,6 +825,14 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
                     translation_key="confirm_care_forbidden",
+                ) from err
+            # The backend only finds notifications addressed to the account
+            # the API key belongs to.
+            if isinstance(err, KamerplanterNotFoundError):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="confirm_care_not_found",
+                    translation_placeholders={"notification": notification_key},
                 ) from err
             _LOGGER.exception(
                 "Failed to send action '%s' for care notification %s",

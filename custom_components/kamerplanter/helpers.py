@@ -416,9 +416,7 @@ def resolve_task_activity(task: Mapping[str, Any]) -> str:
     Unlike :func:`_task_activity` (which feeds the human ``_display_name`` and therefore
     prettifies the fallback), this keeps the raw slug form the card's lookups expect.
     """
-    raw = str(
-        task.get("name") or task.get("name_de") or task.get("title") or ""
-    ).strip()
+    raw = str(task.get("name") or task.get("name_de") or "").strip()
     for sep in _ACTIVITY_SEPARATORS:
         if sep in raw:
             tail = raw.rsplit(sep, 1)[-1].strip()
@@ -436,9 +434,7 @@ def resolve_task_display_name(
     Falls back to the raw backend name (which may embed the slug) only when the
     task cannot be linked to a known plant instance, and never returns empty.
     """
-    raw = str(
-        task.get("name") or task.get("name_de") or task.get("title") or ""
-    ).strip()
+    raw = str(task.get("name") or task.get("name_de") or "").strip()
     plant_name = resolve_task_plant_name(task, index)
     activity = _task_activity(task, raw)
     if plant_name:

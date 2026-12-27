@@ -276,9 +276,8 @@ water_channel:
           unit_of_measurement: "L"
     application_method:
       name: Application Method
-      description: How is the water applied?
+      description: How is the water applied? Leave empty to use the channel's own method (drench when the channel is unknown).
       required: false
-      default: "drench"
       selector:
         select:
           translation_key: application_method

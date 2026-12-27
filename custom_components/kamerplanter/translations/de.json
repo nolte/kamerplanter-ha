@@ -489,6 +489,9 @@
     },
     "confirm_care_failed": {
       "message": "Die Pflege-Benachrichtigung {notification} konnte nicht verarbeitet werden: {error}"
+    },
+    "confirm_care_not_found": {
+      "message": "Die Pflege-Benachrichtigung {notification} wurde nicht gefunden. Das Backend findet nur Benachrichtigungen, die an das Konto des API-Schlüssels gerichtet sind."
     }
   },
   "selector": {

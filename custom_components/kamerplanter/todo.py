@@ -66,12 +66,7 @@ class KamerplanterTodoList(CoordinatorEntity, TodoListEntity):
         for task in self.coordinator.data:
             # ``_display_name`` is the coordinator-resolved readable label
             # ("<plant> — <activity>", issue #57); fall back to the raw name.
-            summary = (
-                task.get("_display_name")
-                or task.get("name")
-                or task.get("title")
-                or "Untitled Task"
-            )
+            summary = task.get("_display_name") or task.get("name") or "Untitled Task"
 
             # Build plain-text description
             desc_parts: list[str] = []

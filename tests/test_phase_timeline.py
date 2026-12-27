@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.kamerplanter.sensor import (
+    PlantNextPhaseSensor,
     LocationRunNextPhaseSensor,
     LocationRunPhaseSensor,
     LocationRunPhaseTimelineSensor,
@@ -67,9 +68,12 @@ def _run(**next_phase: Any) -> dict[str, Any]:
     }
 
 
-def _plant(entries: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _plant(
+    entries: list[dict[str, Any]] | None = None, next_phase: str | None = "flowering"
+) -> dict[str, Any]:
     return {
         "key": "p1",
+        "_next_phase": next_phase,
         "current_phase": "vegetative",
         "current_phase_started_at": _days_ago(10),
         "_phase_history": [
@@ -167,3 +171,45 @@ def test_run_next_phase_duration(typical_days: int, weeks: int | None) -> None:
     assert attrs["next_plan_phase"] == "flowering"
     assert attrs["next_plan_phase_weeks"] == weeks
     assert attrs["weeks_until_next_phase"] == 1
+
+
+@pytest.mark.parametrize("next_phase", ["fruiting", "flushing", None])
+def test_plant_next_phase_is_the_backend_successor(next_phase: str | None) -> None:
+    """No built-in phase order: the state is what the backend resolved."""
+    sensor = PlantNextPhaseSensor(
+        _coord([_plant(next_phase=next_phase)]), _entry(), "p1", MagicMock()
+    )
+
+    assert sensor.native_value == next_phase
+
+
+def test_plant_timeline_names_the_backend_successor_with_its_plan_weeks() -> None:
+    """The plan lists flowering next, the sequence says flushing: the sequence wins."""
+    attrs = _plant_attrs(
+        _plant(
+            [
+                {"phase_name": "vegetative", "week_start": 1, "week_end": 4},
+                {"phase_name": "flowering", "week_start": 5, "week_end": 12},
+                {"phase_name": "flushing", "week_start": 13, "week_end": 14},
+            ],
+            next_phase="flushing",
+        )
+    )
+
+    assert attrs["next_plan_phase"] == "flushing"
+    assert attrs["next_plan_phase_weeks"] == 2
+
+
+def test_plant_timeline_falls_back_to_the_plan_without_a_backend_successor() -> None:
+    attrs = _plant_attrs(
+        _plant(
+            [
+                {"phase_name": "vegetative", "week_start": 1, "week_end": 4},
+                {"phase_name": "flowering", "week_start": 5, "week_end": 12},
+            ],
+            next_phase=None,
+        )
+    )
+
+    assert attrs["next_plan_phase"] == "flowering"
+    assert "next_plan_phase" not in _plant_attrs(_plant(next_phase=None))
