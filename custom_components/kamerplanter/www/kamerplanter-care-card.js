@@ -8,8 +8,9 @@
  * With `interactive: false` (default) the card is read-only (no buttons).
  *
  * Data sources:
- *   - sensor.kamerplanter_tasks_due_today (today + upcoming)
- *   - sensor.kamerplanter_tasks_overdue (overdue tasks)
+ *   - hub sensor "tasks_due_today" (today + upcoming)
+ *   - hub sensor "tasks_overdue" (overdue tasks)
+ * Both are found by translation key; entity_due / entity_overdue override that.
  *
  * Configuration (in Lovelace YAML):
  *   type: custom:kamerplanter-care-card
@@ -22,11 +23,34 @@ import {
   KamerplanterCardEditor,
   escapeAttr,
   escapeHtml,
+  findEntityId,
   isUnavailable,
   t,
 } from "./kamerplanter-card-common.js";
 
-const CARD_VERSION = "1.3.0";
+const CARD_VERSION = "1.4.0";
+
+/**
+ * English entity IDs that earlier versions used as fixed defaults. The editor
+ * wrote them into saved configs, so they mean "default" and not an override.
+ */
+const DEFAULT_ENTITY_DUE = "sensor.kamerplanter_tasks_due_today";
+const DEFAULT_ENTITY_OVERDUE = "sensor.kamerplanter_tasks_overdue";
+
+/** Calendar day (YYYY-MM-DD) ``days`` from today in the HA time zone. */
+function localDay(hass, days) {
+  // The "sv" locale formats dates as YYYY-MM-DD.
+  const today = new Intl.DateTimeFormat("sv", {
+    timeZone: hass.config?.time_zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  // Plain calendar arithmetic; UTC keeps DST changes out of it.
+  const day = new Date(`${today}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
+}
 
 /* ================================================================== *
  *  i18n — card-local de/en catalog (WP-16)                            *
@@ -67,6 +91,7 @@ const CATALOG = {
     tasktype_dormancy_health_check: "Ruhephase prüfen",
     tasktype_quarter_climate_check: "Winterquartier-Klima prüfen",
     unknown_plant: "Unbekannt",
+    status_in_progress: "In Arbeit",
     action_start: "Starten",
     action_complete: "Erledigt",
     action_skip: "Überspringen",
@@ -104,6 +129,7 @@ const CATALOG = {
     tasktype_dormancy_health_check: "Dormancy check",
     tasktype_quarter_climate_check: "Winter-quarter climate check",
     unknown_plant: "Unknown",
+    status_in_progress: "In progress",
     action_start: "Start",
     action_complete: "Complete",
     action_skip: "Skip",
@@ -230,6 +256,10 @@ const CARE_STYLES = `
              (_taskTypeLabel), so no CSS capitalize — it would mis-case
              multi-word German labels like "Knollen ausgraben". */
         }
+        .task-status {
+          font-weight: 600;
+          color: var(--primary-color, #03a9f4);
+        }
         .task-actions {
           display: flex;
           align-items: center;
@@ -346,8 +376,8 @@ const CARE_STYLES = `
 /** Care card editor schema (built per-render so the entity picker can be
  *  filtered against the live hass states). */
 function careCardSchema(hass) {
-  // The card needs the two hub task-aggregate sensors (kamerplanter_tasks_due_today /
-  // kamerplanter_tasks_overdue) -- they are the only sensors exposing a `plants` list
+  // The card needs the two hub task-aggregate sensors (tasks_due_today /
+  // tasks_overdue) -- they are the only sensors exposing a `plants` list
   // attribute, which the card renders as the grouped task list. Per-plant IPM
   // sensors (pest pressure, Karenz, days-since-inspection) carry a single
   // value and would leave the card empty, so we steer the entity picker to the
@@ -378,14 +408,14 @@ function careCardSchema(hass) {
       name: "entity_due",
       label: "F\u00e4llig-Heute Sensor (optional)",
       helper:
-        "Standard: sensor.kamerplanter_tasks_due_today \u2013 Hub-Sensor mit heute & demn\u00e4chst f\u00e4lligen Aufgaben. Leer lassen f\u00fcr den Standard; keine Einzelpflanzen-Sensoren w\u00e4hlen.",
+        "Standard: automatisch erkannter Hub-Sensor mit heute & demn\u00e4chst f\u00e4lligen Aufgaben. Leer lassen f\u00fcr den Standard; keine Einzelpflanzen-Sensoren w\u00e4hlen.",
       selector: sensorSelector,
     },
     {
       name: "entity_overdue",
       label: "\u00dcberf\u00e4llig Sensor (optional)",
       helper:
-        "Standard: sensor.kamerplanter_tasks_overdue \u2013 Hub-Sensor mit \u00fcberf\u00e4lligen Aufgaben. Leer lassen f\u00fcr den Standard; keine Einzelpflanzen-Sensoren w\u00e4hlen.",
+        "Standard: automatisch erkannter Hub-Sensor mit \u00fcberf\u00e4lligen Aufgaben. Leer lassen f\u00fcr den Standard; keine Einzelpflanzen-Sensoren w\u00e4hlen.",
       selector: sensorSelector,
     },
   ];
@@ -403,8 +433,6 @@ class KamerplanterCareCardEditor extends KamerplanterCardEditor {
       title: "",
       upcoming_days: 3,
       interactive: false,
-      entity_due: "sensor.kamerplanter_tasks_due_today",
-      entity_overdue: "sensor.kamerplanter_tasks_overdue",
     };
   }
 
@@ -427,11 +455,14 @@ class KamerplanterCareCard extends HTMLElement {
   }
 
   set hass(hass) {
-    const oldDue = this._hass?.states[this._config?.entity_due];
-    const newDue = hass.states[this._config?.entity_due];
-    const oldOverdue = this._hass?.states[this._config?.entity_overdue];
-    const newOverdue = hass.states[this._config?.entity_overdue];
+    const oldHass = this._hass;
+    const oldDue = oldHass?.states[this._entityDue];
+    const oldOverdue = oldHass?.states[this._entityOverdue];
     this._hass = hass;
+    // Scan the entity registry only when it changed, not on every state update.
+    if (oldHass?.entities !== hass.entities) this._resolveEntities();
+    const newDue = hass.states[this._entityDue];
+    const newOverdue = hass.states[this._entityOverdue];
 
     if (oldDue !== newDue || oldOverdue !== newOverdue || !this._rendered) {
       this._render();
@@ -447,14 +478,33 @@ class KamerplanterCareCard extends HTMLElement {
       // Read-only by default so existing dashboards keep the glanceable view.
       // interactive: true opts into per-task start/complete/skip buttons.
       interactive: config.interactive === true,
-      entity_due: config.entity_due || "sensor.kamerplanter_tasks_due_today",
-      entity_overdue: config.entity_overdue || "sensor.kamerplanter_tasks_overdue",
+      entity_due: config.entity_due,
+      entity_overdue: config.entity_overdue,
     };
+    this._resolveEntities();
     this._rendered = false;
     // State-basierter Doppelklick-/Race-Schutz: haelt die task_keys, deren
     // start/complete/skip-Service gerade laeuft. Ueberlebt ein Re-Render (der
     // DOM-`disabled`-Flags verwirft), weil _buildActionButtons ihn abfragt.
     this._pendingActions = this._pendingActions || new Set();
+  }
+
+  /** Determine both sensor IDs: override, then registry, then English default. */
+  _resolveEntities() {
+    const resolve = (configured, translationKey, defaultId) =>
+      configured && configured !== defaultId
+        ? configured
+        : findEntityId(this._hass, "sensor", translationKey) || defaultId;
+    this._entityDue = resolve(
+      this._config?.entity_due,
+      "tasks_due_today",
+      DEFAULT_ENTITY_DUE,
+    );
+    this._entityOverdue = resolve(
+      this._config?.entity_overdue,
+      "tasks_overdue",
+      DEFAULT_ENTITY_OVERDUE,
+    );
   }
 
   getCardSize() {
@@ -499,15 +549,10 @@ class KamerplanterCareCard extends HTMLElement {
   _getTaskIcon(activity) {
     const icons = {
       watering: "mdi:watering-can",
-      giessen: "mdi:watering-can",
       fertilizing: "mdi:bottle-tonic",
-      duengen: "mdi:bottle-tonic",
       repotting: "mdi:flower-pollen",
-      umtopfen: "mdi:flower-pollen",
       pest_check: "mdi:bug",
-      schaedlingskontrolle: "mdi:bug",
       pruning: "mdi:content-cut",
-      schneiden: "mdi:content-cut",
       location_check: "mdi:map-marker",
       humidity_check: "mdi:water-percent",
       deadheading: "mdi:flower-outline",
@@ -549,7 +594,7 @@ class KamerplanterCareCard extends HTMLElement {
         <ha-icon icon="${this._getTaskIcon(task.activity || task.category)}" class="task-icon"></ha-icon>
         <div class="task-info">
           <span class="plant-name">${escapeHtml(task.name || this._t("unknown_plant"))}</span>
-          <span class="task-type">${escapeHtml(this._taskTypeLabel(task))}</span>
+          <span class="task-type">${escapeHtml(this._taskTypeLabel(task))}${this._isTaskStarted(task) ? this._startedMarker() : ""}</span>
         </div>
         ${this._config.interactive ? this._buildActionButtons(task) : ""}
       </div>
@@ -559,14 +604,16 @@ class KamerplanterCareCard extends HTMLElement {
   }
 
   /**
-   * Derive whether a task has already been started. The backend flags a
-   * started task via ``started_at`` (a timestamp) or an in-progress status,
-   * so the ▶ start button is hidden once either is present.
+   * Whether a task has been started; hides the ▶ start button. Only the status
+   * counts: a reopened task is pending again but keeps its ``started_at``.
    */
   _isTaskStarted(task) {
-    if (task.started_at) return true;
-    const status = String(task.status || "").toLowerCase();
-    return status === "in_progress" || status === "started" || status === "active";
+    return task.status === "in_progress";
+  }
+
+  /** Visible marker appended to the task type of a started task. */
+  _startedMarker() {
+    return ` · <span class="task-status">${escapeHtml(this._t("status_in_progress"))}</span>`;
   }
 
   /**
@@ -635,7 +682,7 @@ class KamerplanterCareCard extends HTMLElement {
             <ha-icon icon="mdi:bottle-tonic" class="task-icon"></ha-icon>
             <div class="task-info">
               <span class="plant-name">Basil 'Genovese'</span>
-              <span class="task-type">Duengen</span>
+              <span class="task-type">Duengen${this._startedMarker()}</span>
             </div>
             <div class="task-actions">
               <button class="action-btn complete-btn"><ha-icon icon="mdi:check" class="btn-icon"></ha-icon></button>
@@ -646,7 +693,7 @@ class KamerplanterCareCard extends HTMLElement {
             <ha-icon icon="mdi:bug" class="task-icon"></ha-icon>
             <div class="task-info">
               <span class="plant-name">Tomate 'San Marzano'</span>
-              <span class="task-type">Schaedlingskontrolle</span>
+              <span class="task-type">Schaedlingskontrolle${this._startedMarker()}</span>
             </div>
             <div class="task-actions">
               <button class="action-btn complete-btn"><ha-icon icon="mdi:check" class="btn-icon"></ha-icon></button>
@@ -669,8 +716,8 @@ class KamerplanterCareCard extends HTMLElement {
     }
     if (!this._hass || !this._config) return;
 
-    const overdueState = this._hass.states[this._config.entity_overdue];
-    const dueTodayState = this._hass.states[this._config.entity_due];
+    const overdueState = this._hass.states[this._entityOverdue];
+    const dueTodayState = this._hass.states[this._entityDue];
 
     // Stoerung (fehlender/unavailable/unknown Sensor) explizit von "wirklich
     // leer" unterscheiden: liefert mindestens ein Aggregat-Sensor keine
@@ -678,27 +725,24 @@ class KamerplanterCareCard extends HTMLElement {
     const dataUnavailable =
       isUnavailable(overdueState) || isUnavailable(dueTodayState);
 
-    const overdueTasks =
-      overdueState && overdueState.attributes
-        ? overdueState.attributes.plants || []
-        : [];
-    const dueTodayTasks =
-      dueTodayState && dueTodayState.attributes
-        ? dueTodayState.attributes.plants || []
-        : [];
-    const allUpcoming =
-      dueTodayState && dueTodayState.attributes
-        ? dueTodayState.attributes.upcoming || []
-        : [];
+    // The two sensors poll independently, so around a day change a task can
+    // briefly be in both. Show it once, in the most urgent section.
+    const seen = new Set();
+    const unseen = (tasks) =>
+      (tasks || []).filter((task) => {
+        if (!task.task_key) return true;
+        if (seen.has(task.task_key)) return false;
+        seen.add(task.task_key);
+        return true;
+      });
+    const overdueTasks = unseen(overdueState?.attributes?.plants);
+    const dueTodayTasks = unseen(dueTodayState?.attributes?.plants);
+    const allUpcoming = unseen(dueTodayState?.attributes?.upcoming);
 
     // Limit the "upcoming" list to the configured preview window (by due date).
-    const upcomingLimitDate = new Date();
-    upcomingLimitDate.setDate(
-      upcomingLimitDate.getDate() + (this._config.upcoming_days || 3),
-    );
-    const upcomingCutoff = upcomingLimitDate.toISOString().slice(0, 10);
+    const upcomingCutoff = localDay(this._hass, this._config.upcoming_days || 3);
     const upcomingTasks = allUpcoming.filter(
-      (t) => !t.due_date || t.due_date <= upcomingCutoff,
+      (task) => !task.due_date_local || task.due_date_local <= upcomingCutoff,
     );
 
     const totalCount =

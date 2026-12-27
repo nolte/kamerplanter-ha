@@ -11,6 +11,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import EVENT_TASK_COMPLETED
 from .coordinator import KamerplanterPlantCoordinator, KamerplanterTaskCoordinator
@@ -54,19 +55,49 @@ _PHASE_ICON: dict[str, str] = {
     "transplant": "\U0001f9f4",  # 🧴 bucket (repotting)
 }
 
-# Task category → emoji icon
+# Task category (backend ``TaskCategory``) → emoji icon
 _TASK_ICON: dict[str, str] = {
-    "watering": "\U0001f4a7",  # droplet
-    "feeding": "\U0001f9ed",  # test tube (nutrients)
-    "maintenance": "\U0001f527",  # wrench
-    "inspection": "\U0001f50d",  # magnifying glass
+    # Plant work
+    "training": "\u2702\ufe0f",  # scissors
+    "pruning": "\u2702\ufe0f",  # scissors
+    "ausgeizen": "\u2702\ufe0f",  # scissors
+    "thinning": "\u2702\ufe0f",  # scissors
+    "transplant": "\U0001fab4",  # potted plant
+    "pricking_out": "\U0001f331",  # seedling
+    "sowing": "\U0001f331",  # seedling
+    "pollinating": "\U0001f41d",  # honeybee
     "harvest": "\u2702\ufe0f",  # scissors
-    "treatment": "\U0001f48a",  # pill (IPM)
-    "training": "\u2702\ufe0f",  # scissors (HST)
-    "transplant": "\U0001f9f4",  # bucket
-    "measurement": "\U0001f4cf",  # ruler
+    "care_reminder": "\U0001fab4",  # potted plant
+    # Water and nutrients
+    "watering": "\U0001f4a7",  # droplet
+    "flush": "\U0001f4a7",  # droplet
+    "rainfall": "\U0001f327\ufe0f",  # cloud with rain
+    "feeding": "\U0001f9ea",  # test tube
+    "ph_adjustment": "\U0001f9ea",  # test tube
+    "ec_check": "\U0001f9ea",  # test tube
+    # Plant protection and observation
+    "ipm": "\U0001f41b",  # bug
+    "pest_control": "\U0001f41b",  # bug
     "observation": "\U0001f441\ufe0f",  # eye
-    "care": "\U0001faa3",  # watering can (care reminder)
+    "monitoring": "\U0001f50d",  # magnifying glass
+    "soil_analysis": "\U0001f50d",  # magnifying glass
+    # Beds and soil
+    "mulching": "\U0001f342",  # fallen leaves
+    "weeding": "\U0001f33f",  # herb
+    "soil_loosening": "\U0001fab1",  # worm (soil)
+    "soil_amendment": "\U0001fab1",  # worm (soil)
+    "liming": "\U0001fab1",  # worm (soil)
+    "hilling": "\U0001fab1",  # worm (soil)
+    "tillage": "\U0001fab1",  # worm (soil)
+    "clearing": "\U0001f9f9",  # broom
+    # Climate, season and upkeep
+    "covering": "\u2744\ufe0f",  # snowflake (protection)
+    "uncovering": "\u2600\ufe0f",  # sun
+    "ventilating": "\U0001f32c\ufe0f",  # wind
+    "seasonal": "\U0001f342",  # fallen leaves
+    "phenological": "\U0001f33a",  # hibiscus
+    "maintenance": "\U0001f527",  # wrench
+    "cleaning": "\U0001f9f9",  # broom
 }
 
 
@@ -228,7 +259,7 @@ class KamerplanterPhaseCalendar(CoordinatorEntity, CalendarEntity):
 
 
 class KamerplanterTaskCalendar(CoordinatorEntity, CalendarEntity):
-    """Calendar showing pending tasks with due dates.
+    """Calendar showing open tasks (pending and in progress) with due dates.
 
     Derives from ``CoordinatorEntity`` so it re-renders on every task
     coordinator update (subscription), in addition to the immediate refresh
@@ -253,18 +284,14 @@ class KamerplanterTaskCalendar(CoordinatorEntity, CalendarEntity):
         self._attr_device_info = server_device_info(entry)
 
     def _build_events(self) -> list[CalendarEvent]:
-        """Build calendar events from pending tasks."""
+        """Build calendar events from open tasks."""
         if not self.coordinator.data:
             return []
         events: list[CalendarEvent] = []
         for task in self.coordinator.data:
-            due = task.get("due_date")
-            if not due:
+            due_date = task["_due_on"]
+            if not due_date:
                 continue
-            due_dt = _parse_dt(due)
-            if not due_dt:
-                continue
-            due_date = _to_date(due_dt)
             # Prefer the coordinator-resolved readable label (issue #57).
             raw_name = (
                 task.get("_display_name")
@@ -272,8 +299,7 @@ class KamerplanterTaskCalendar(CoordinatorEntity, CalendarEntity):
                 or task.get("title")
                 or "Task"
             )
-            category = task.get("category", "").lower()
-            icon = _TASK_ICON.get(category, "\U0001f4cc")
+            icon = _TASK_ICON.get(task.get("category") or "", "\U0001f4cc")
             name = f"{icon} {raw_name}"
             desc_parts: list[str] = []
             if task.get("instruction"):
@@ -296,7 +322,7 @@ class KamerplanterTaskCalendar(CoordinatorEntity, CalendarEntity):
     @property
     def event(self) -> CalendarEvent | None:
         """Return the next upcoming task event."""
-        today = date.today()
+        today = dt_util.now().date()
         future = sorted(
             [e for e in self._build_events() if e.start >= today],
             key=lambda e: e.start,

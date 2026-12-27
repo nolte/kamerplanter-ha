@@ -413,7 +413,7 @@ async def async_setup_entry(
     srv_dev = server_device_info(entry)
     entities.extend(
         [
-            TasksDueTodaySensor(task_coord, alert_coord, entry, srv_dev),
+            TasksDueTodaySensor(task_coord, entry, srv_dev),
             TasksOverdueSensor(alert_coord, entry, srv_dev),
             NextWateringSensor(task_coord, entry, srv_dev),
         ]
@@ -1991,6 +1991,30 @@ class TankVolumeSensor(KpSensorBase):
 # --- Task / care notification sensors (REQ-030) ---
 
 
+def _task_detail(task: dict[str, Any]) -> dict[str, Any]:
+    """Build the per-task detail dict consumed by the care card.
+
+    Carries ``status`` so the interactive card can derive which action buttons
+    (start / complete / skip) to render for the task.
+    """
+    due_on = task["_due_on"]
+    return {
+        "name": task.get("plant_name") or task.get("name", ""),
+        "task_key": task.get("key", ""),
+        "category": task.get("category", ""),
+        # Concrete care activity ("watering", "pest_check", ...); the card
+        # labels + icons each row from this instead of the generic category.
+        "activity": task.get("_activity", ""),
+        "plant_key": task.get("plant_key", ""),
+        "due_date": task.get("due_date") or "",
+        # Calendar day of ``due_date`` in the HA time zone.
+        "due_date_local": due_on.isoformat() if due_on else "",
+        "status": task.get("status", ""),
+        "started_at": task.get("started_at") or "",
+        "requires_photo": bool(task.get("requires_photo")),
+    }
+
+
 class TasksDueTodaySensor(KamerplanterEntity, RestoreEntity, SensorEntity):
     """Sensor showing the number of tasks due today."""
 
@@ -2000,47 +2024,42 @@ class TasksDueTodaySensor(KamerplanterEntity, RestoreEntity, SensorEntity):
     def __init__(
         self,
         task_coordinator: KamerplanterTaskCoordinator,
-        alert_coordinator: KamerplanterAlertCoordinator,
         entry: ConfigEntry,
         device_info: DeviceInfo,
     ) -> None:
         super().__init__(task_coordinator, entry.entry_id, device_info)
-        self._alert_coordinator = alert_coordinator
         self._attr_unique_id = f"{entry.entry_id}_kp_tasks_due_today"
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        today = date.today().isoformat()
         due_today: list[dict[str, Any]] = []
         upcoming: list[dict[str, Any]] = []
         overdue_count = 0
 
         if self.coordinator.data:
             for task in self.coordinator.data:
-                due = task.get("due_date", "")
-                if due == today:
+                days_overdue = task["_days_overdue"]
+                if days_overdue is None:
+                    continue
+                if days_overdue == 0:
                     due_today.append(task)
-                elif due and due < today:
+                elif days_overdue > 0:
                     overdue_count += 1
-                elif due and due > today:
+                else:
                     upcoming.append(task)
-
-        # Also count overdue from alert coordinator
-        if self._alert_coordinator.data:
-            overdue_count = max(overdue_count, len(self._alert_coordinator.data))
 
         self._attr_native_value = len(due_today)
 
         # Build summary and plant list
         plant_names: list[str] = []
-        plants_detail = [self._task_detail(task) for task in due_today]
+        plants_detail = [_task_detail(task) for task in due_today]
         for detail in plants_detail:
             if detail["name"]:
                 plant_names.append(detail["name"])
 
         # Sort upcoming by due date so the nearest tasks surface first.
-        upcoming_sorted = sorted(upcoming, key=lambda t: t.get("due_date", ""))
-        upcoming_detail = [self._task_detail(task) for task in upcoming_sorted]
+        upcoming_sorted = sorted(upcoming, key=lambda t: t["_due_at"])
+        upcoming_detail = [_task_detail(task) for task in upcoming_sorted]
 
         summary = ", ".join(plant_names) if plant_names else "Keine Aufgaben heute"
         self._attr_extra_state_attributes = {
@@ -2055,26 +2074,6 @@ class TasksDueTodaySensor(KamerplanterEntity, RestoreEntity, SensorEntity):
         }
         self.async_write_ha_state()
 
-    @staticmethod
-    def _task_detail(task: dict[str, Any]) -> dict[str, str]:
-        """Build the per-task detail dict consumed by the care card.
-
-        Carries ``status`` + ``started_at`` so the interactive card can derive
-        which action buttons (start / complete / skip) to render for the task.
-        """
-        return {
-            "name": task.get("plant_name") or task.get("name", ""),
-            "task_key": task.get("key", ""),
-            "category": task.get("category", ""),
-            # Concrete care activity ("watering", "pest_check", ...); the card
-            # labels + icons each row from this instead of the generic category.
-            "activity": task.get("_activity", ""),
-            "plant_key": task.get("plant_key", ""),
-            "due_date": task.get("due_date", ""),
-            "status": task.get("status", ""),
-            "started_at": task.get("started_at") or "",
-        }
-
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
@@ -2084,7 +2083,8 @@ class TasksDueTodaySensor(KamerplanterEntity, RestoreEntity, SensorEntity):
             except (ValueError, TypeError):
                 self._attr_native_value = 0
             self.async_write_ha_state()
-        if self.coordinator.data:
+        # An empty list is a result too: it must replace the restored value.
+        if self.coordinator.data is not None:
             self._handle_coordinator_update()
 
 
@@ -2114,39 +2114,12 @@ class TasksOverdueSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
             self.async_write_ha_state()
             return
 
-        today = date.today()
-        plants: list[dict[str, str]] = []
-        oldest_days = 0
-
-        for alert in self.coordinator.data:
-            due = alert.get("due_date", "")
-            plant_name = alert.get("plant_name") or alert.get("name", "")
-            plant_key = alert.get("plant_key", "")
-            plants.append(
-                {
-                    "name": plant_name,
-                    "plant_key": plant_key,
-                    "due_date": due,
-                    "task_key": alert.get("key", ""),
-                    "category": alert.get("category", ""),
-                    "activity": alert.get("_activity", ""),
-                    "status": alert.get("status", ""),
-                    "started_at": alert.get("started_at") or "",
-                }
-            )
-            if due:
-                try:
-                    due_date = date.fromisoformat(due)
-                    days_overdue = (today - due_date).days
-                    if days_overdue > oldest_days:
-                        oldest_days = days_overdue
-                except (ValueError, TypeError):
-                    pass
-
         self._attr_native_value = len(self.coordinator.data)
         self._attr_extra_state_attributes = {
-            "plants": plants,
-            "oldest_overdue_days": oldest_days,
+            "plants": [_task_detail(task) for task in self.coordinator.data],
+            "oldest_overdue_days": max(
+                task["_days_overdue"] for task in self.coordinator.data
+            ),
         }
         self.async_write_ha_state()
 
@@ -2159,7 +2132,8 @@ class TasksOverdueSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
             except (ValueError, TypeError):
                 self._attr_native_value = 0
             self.async_write_ha_state()
-        if self.coordinator.data:
+        # An empty list is a result too: it must replace the restored value.
+        if self.coordinator.data is not None:
             self._handle_coordinator_update()
 
 
@@ -2185,10 +2159,9 @@ class NextWateringSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
             self.async_write_ha_state()
             return
 
-        # Find the earliest watering task by due_date
+        # Find the earliest watering task by due time
         watering_keywords = {"watering", "giessen", "water", "bewässerung"}
         earliest_task: dict[str, Any] | None = None
-        earliest_due: str | None = None
 
         for task in self.coordinator.data:
             category = (task.get("category") or "").lower()
@@ -2198,9 +2171,8 @@ class NextWateringSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
             )
             if not is_watering:
                 continue
-            due = task.get("due_date", "")
-            if due and (earliest_due is None or due < earliest_due):
-                earliest_due = due
+            due_at = task["_due_at"]
+            if due_at and (earliest_task is None or due_at < earliest_task["_due_at"]):
                 earliest_task = task
 
         if earliest_task:
@@ -2211,7 +2183,7 @@ class NextWateringSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
             )
             self._attr_native_value = plant_name
             self._attr_extra_state_attributes = {
-                "due_date": earliest_due or "",
+                "due_date": earliest_task["due_date"],
                 "plant_key": earliest_task.get("plant_key", ""),
                 "task_key": earliest_task.get("key", ""),
             }
@@ -2227,7 +2199,8 @@ class NextWateringSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
         if last and last.state not in ("unknown", "unavailable", ""):
             self._attr_native_value = last.state
             self.async_write_ha_state()
-        if self.coordinator.data:
+        # An empty list is a result too: it must replace the restored value.
+        if self.coordinator.data is not None:
             self._handle_coordinator_update()
 
 

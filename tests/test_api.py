@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -11,6 +12,7 @@ from custom_components.kamerplanter.api import (
     DEFAULT_REQUEST_TIMEOUT,
     KamerplanterApi,
     KamerplanterConnectionError,
+    KamerplanterPhotoRequiredError,
 )
 
 
@@ -315,101 +317,168 @@ async def test_request_omits_active_tenant_header_without_tenant() -> None:
     assert "X-Active-Tenant" not in session.request.call_args.kwargs["headers"]
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["async_get_pending_tasks", "async_get_overdue_tasks"])
-async def test_task_lists_drop_suggested_tasks(method: str) -> None:
-    """Suggested tasks are proposals, not open work, and are filtered out."""
+def _task_session(
+    pending: list | None = None, in_progress: list | None = None
+) -> MagicMock:
+    """Session whose ``/tasks`` route pages through one list per status."""
+    by_status = {"pending": pending or [], "in_progress": in_progress or []}
     session = _make_session()
-    response = session.request.return_value.__aenter__.return_value
-    response.json = AsyncMock(
-        return_value=[
-            {"key": "a", "suggested": False},
-            {"key": "b", "suggested": True},
-            {"key": "c"},
-        ]
-    )
-    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+    respond = session.request.return_value.__aenter__.return_value
 
-    tasks = await getattr(api, method)()
+    async def _json(**_: Any) -> list:
+        params = session.request.call_args.kwargs["params"]
+        start = params["offset"]
+        return by_status[params["status"]][start : start + params["limit"]]
+
+    respond.json = _json
+    return session
+
+
+def _task_api(session: MagicMock) -> KamerplanterApi:
+    return KamerplanterApi(
+        base_url="http://host:8000", session=session, tenant_slug="t1"
+    )
+
+
+def _reads(session: MagicMock) -> list[tuple[str, int]]:
+    params = [c.kwargs["params"] for c in session.request.call_args_list]
+    return [(p["status"], p["offset"]) for p in params]
+
+
+@pytest.mark.asyncio
+async def test_open_tasks_drop_suggested_tasks() -> None:
+    """Suggested tasks are proposals, not open work, and are filtered out."""
+    session = _task_session(
+        [{"key": "a", "suggested": False}, {"key": "b", "suggested": True}],
+        [{"key": "c"}],
+    )
+
+    tasks = await _task_api(session).async_get_open_tasks()
 
     assert [t["key"] for t in tasks] == ["a", "c"]
 
 
 @pytest.mark.asyncio
-async def test_pending_tasks_reads_every_page_before_filtering() -> None:
-    """A full page triggers the next read; suggestions are filtered afterwards."""
-    session = _make_session()
-    response = session.request.return_value.__aenter__.return_value
-    full_page = [{"key": f"s{i}", "suggested": True} for i in range(200)]
-    response.json = AsyncMock(side_effect=[full_page, [{"key": "real"}]])
-    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+async def test_open_tasks_read_one_status_per_call() -> None:
+    """Pending is read first, so a task started in between is never missed."""
+    session = _task_session()
 
-    tasks = await api.async_get_pending_tasks()
+    assert await _task_api(session).async_get_open_tasks() == []
+
+    assert _reads(session) == [("pending", 0), ("in_progress", 0)]
+
+
+@pytest.mark.asyncio
+async def test_open_tasks_dedupe_task_started_between_reads() -> None:
+    """A key in both reads appears once, with the status of the later read."""
+    session = _task_session(
+        [{"key": "a", "status": "pending"}, {"key": "b", "status": "pending"}],
+        [{"key": "a", "status": "in_progress"}],
+    )
+
+    tasks = await _task_api(session).async_get_open_tasks()
+
+    assert {t["key"]: t["status"] for t in tasks} == {
+        "a": "in_progress",
+        "b": "pending",
+    }
+    assert len(tasks) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["pending", "in_progress"])
+async def test_open_tasks_read_every_page_before_filtering(status: str) -> None:
+    """A full page triggers the next read; suggestions are filtered afterwards."""
+    listed = [{"key": f"s{i}", "suggested": True} for i in range(200)]
+    session = _task_session(**{status: [*listed, {"key": "real"}]})
+
+    tasks = await _task_api(session).async_get_open_tasks()
 
     assert [t["key"] for t in tasks] == ["real"]
-    offsets = [c.kwargs["params"]["offset"] for c in session.request.call_args_list]
-    assert offsets == [0, 200]
+    assert [r for r in _reads(session) if r[0] == status] == [(status, 0), (status, 200)]
     assert session.request.call_args.kwargs["params"]["limit"] == 200
 
 
 @pytest.mark.asyncio
-async def test_pending_tasks_deduplicates_across_pages() -> None:
+async def test_open_tasks_deduplicate_across_pages() -> None:
     """A task that shifted onto the next page between reads appears once."""
-    session = _make_session()
-    response = session.request.return_value.__aenter__.return_value
     first = [{"key": f"k{i}"} for i in range(200)]
-    response.json = AsyncMock(side_effect=[first, [{"key": "k199"}, {"key": "new"}]])
-    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+    session = _task_session([*first, {"key": "k199"}, {"key": "new"}])
 
-    tasks = await api.async_get_pending_tasks()
+    tasks = await _task_api(session).async_get_open_tasks()
 
     assert len(tasks) == 201
     assert tasks[-1]["key"] == "new"
 
 
 @pytest.mark.asyncio
-async def test_pending_tasks_rejects_non_list_response() -> None:
+async def test_open_tasks_reject_non_list_response() -> None:
     """A non-list body is an error, not an empty task list."""
-    session = _make_session()
-    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
-
     with pytest.raises(KamerplanterConnectionError):
-        await api.async_get_pending_tasks()
+        await _task_api(_make_session()).async_get_open_tasks()
 
 
 @pytest.mark.asyncio
-async def test_overdue_tasks_rejects_non_list_response() -> None:
-    """A non-list body is an error for the overdue list as well."""
-    session = _make_session()
-    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
-
-    with pytest.raises(KamerplanterConnectionError):
-        await api.async_get_overdue_tasks()
-
-
-@pytest.mark.asyncio
-async def test_pending_tasks_bounds_each_page_read() -> None:
+async def test_open_tasks_bound_each_page_read() -> None:
     """Every page read carries its own 10 s budget."""
-    session = _make_session()
-    response = session.request.return_value.__aenter__.return_value
-    response.json = AsyncMock(return_value=[])
-    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+    session = _task_session()
 
-    await api.async_get_pending_tasks()
+    await _task_api(session).async_get_open_tasks()
 
-    assert session.request.call_args.kwargs["timeout"] == ClientTimeout(total=10)
+    assert [c.kwargs["timeout"] for c in session.request.call_args_list] == [
+        ClientTimeout(total=10)
+    ] * 2
 
 
 @pytest.mark.asyncio
-async def test_pending_tasks_warns_when_truncated(caplog) -> None:
+async def test_open_tasks_warn_when_truncated(caplog) -> None:
     """Hitting the page bound with a full last page is logged, not silent."""
-    session = _make_session()
-    response = session.request.return_value.__aenter__.return_value
-    response.json = AsyncMock(return_value=[{"key": f"k{i}"} for i in range(200)])
-    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+    session = _task_session([{"key": f"k{i}"} for i in range(2000)])
 
     with caplog.at_level("WARNING"):
-        await api.async_get_pending_tasks()
+        await _task_api(session).async_get_open_tasks()
 
-    assert session.request.call_count == 10
+    assert len([r for r in _reads(session) if r[0] == "pending"]) == 10
+    assert "2000 pending tasks" in caplog.text
     assert "truncated" in caplog.text
+
+
+def _rejecting_session(body: Any) -> MagicMock:
+    session = _make_session()
+    response = session.request.return_value.__aenter__.return_value
+    response.status = 422
+    response.json = AsyncMock(
+        side_effect=body if isinstance(body, Exception) else None, return_value=body
+    )
+    return session
+
+
+@pytest.mark.asyncio
+async def test_complete_task_maps_missing_photo() -> None:
+    """The backend's photo rejection is told apart from other 422 answers."""
+    session = _rejecting_session(
+        {
+            "error_code": "VALIDATION_ERROR",
+            "message": "This task requires at least one photo before completion.",
+        }
+    )
+
+    with pytest.raises(KamerplanterPhotoRequiredError):
+        await _task_api(session).async_complete_task("t")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "text"),
+    [
+        ({"message": "Cannot complete task in status 'dormant'."}, "dormant"),
+        (["unexpected"], "422"),
+        (ValueError("not json"), "422"),
+    ],
+)
+async def test_complete_task_keeps_other_rejections(body: Any, text: str) -> None:
+    """Any other 422 stays a connection-class error and names the reason."""
+    with pytest.raises(KamerplanterConnectionError, match=text) as err:
+        await _task_api(_rejecting_session(body)).async_complete_task("t")
+
+    assert not isinstance(err.value, KamerplanterPhotoRequiredError)

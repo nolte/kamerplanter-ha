@@ -305,6 +305,23 @@ export function getEntityMap(hass, deviceId) {
   return map;
 }
 
+/**
+ * Find the entity ID of a Kamerplanter entity by its ``translation_key``.
+ *
+ * For the hub-level entities, which exist once per config entry. Entity IDs
+ * depend on the HA language at creation time; the translation key does not.
+ * With several config entries the first match wins. Returns null on a miss.
+ */
+export function findEntityId(hass, domain, translationKey) {
+  const ent = Object.values(hass?.entities || {}).find(
+    (e) =>
+      e.platform === "kamerplanter" &&
+      e.translation_key === translationKey &&
+      e.entity_id.startsWith(`${domain}.`),
+  );
+  return ent ? ent.entity_id : null;
+}
+
 /** Resolve a device's display name (user override wins). */
 export function getDeviceName(hass, deviceId) {
   if (!deviceId || !hass) return null;

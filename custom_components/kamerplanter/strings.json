@@ -371,6 +371,11 @@
       }
     }
   },
+  "exceptions": {
+    "photo_required": {
+      "message": "The task \"{task}\" requires a photo. Home Assistant cannot upload one, so complete the task in Kamerplanter."
+    }
+  },
   "issues": {
     "lovelace_yaml_mode": {
       "title": "Kamerplanter cards need manual registration",

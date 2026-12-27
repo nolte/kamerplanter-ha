@@ -64,11 +64,8 @@ def mock_api():
         )
         api.async_get_tenants = AsyncMock(return_value=load_fixture("tenants.json"))
         api.async_get_plants = AsyncMock(return_value=load_fixture("plants.json"))
-        api.async_get_pending_tasks = AsyncMock(
+        api.async_get_open_tasks = AsyncMock(
             return_value=load_fixture("tasks_pending.json")
-        )
-        api.async_get_overdue_tasks = AsyncMock(
-            return_value=load_fixture("tasks_overdue.json")
         )
         api.async_get_tanks = AsyncMock(return_value=load_fixture("tanks.json"))
         api.async_get_plant_nutrient_plan = AsyncMock(

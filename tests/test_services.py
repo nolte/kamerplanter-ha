@@ -5,13 +5,14 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.kamerplanter import (
     KamerplanterRuntimeData,
     _async_register_services,
 )
+from custom_components.kamerplanter.api import KamerplanterPhotoRequiredError
 from custom_components.kamerplanter.const import (
     DOMAIN,
     SERVICE_COMPLETE_TASK,
@@ -121,3 +122,37 @@ async def test_task_service_raises_on_api_error(hass) -> None:
 
     # The refresh must not run when the action itself failed.
     coordinator.async_request_refresh.assert_not_awaited()
+
+
+@pytest.mark.parametrize("in_coordinator", [True, False])
+async def test_complete_task_without_required_photo(hass, in_coordinator) -> None:
+    """A missing photo raises the translated error, known upfront or not."""
+    _entry, api, coordinator = await _setup_entry(hass)
+    api.async_complete_task = AsyncMock(side_effect=KamerplanterPhotoRequiredError)
+    if in_coordinator:
+        coordinator.data = [{"key": "t", "name": "Check", "requires_photo": True}]
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN, SERVICE_COMPLETE_TASK, {"task_key": "t"}, blocking=True
+        )
+
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "photo_required"
+    assert err.value.translation_placeholders == {
+        "task": "Check" if in_coordinator else "t"
+    }
+    assert api.async_complete_task.await_count == (0 if in_coordinator else 1)
+    coordinator.async_request_refresh.assert_not_awaited()
+
+
+async def test_complete_task_with_photo_attached(hass) -> None:
+    """A photo task that already has its photo can be completed."""
+    _entry, api, coordinator = await _setup_entry(hass)
+    coordinator.data = [{"key": "t", "requires_photo": True, "photo_refs": ["p"]}]
+
+    await hass.services.async_call(
+        DOMAIN, SERVICE_COMPLETE_TASK, {"task_key": "t"}, blocking=True
+    )
+
+    api.async_complete_task.assert_awaited_once_with("t")

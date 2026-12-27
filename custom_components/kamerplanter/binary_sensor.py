@@ -65,24 +65,16 @@ async def async_setup_entry(
                 PlantPestAlertSensor(ipm_coordinator, entry, plant_key, dev)
             )
 
-    # Plant attention sensors (derived from overdue tasks)
-    if alert_coordinator.data and plant_coordinator.data:
-        plant_lookup: dict[str, dict[str, Any]] = {
-            p["key"]: p for p in plant_coordinator.data if not p.get("removed_on")
-        }
-        plant_keys_seen: set[str] = set()
-        for alert in alert_coordinator.data:
-            plant_key = alert.get("plant_key")
-            if (
-                plant_key
-                and plant_key not in plant_keys_seen
-                and plant_key in plant_lookup
-            ):
-                plant_keys_seen.add(plant_key)
-                dev = plant_device_info(entry, plant_lookup[plant_key])
-                entities.append(
-                    PlantNeedsAttentionSensor(alert_coordinator, entry, plant_key, dev)
-                )
+    # Plant attention sensors (derived from overdue tasks) — one per plant, so
+    # a plant that becomes overdue after setup has its sensor already.
+    for plant in plant_coordinator.data or []:
+        if plant.get("removed_on"):
+            continue
+        entities.append(
+            PlantNeedsAttentionSensor(
+                alert_coordinator, entry, plant["key"], plant_device_info(entry, plant)
+            )
+        )
 
     # Location needs-attention sensors
     if loc_coordinator.data:
@@ -156,6 +148,10 @@ class PlantNeedsAttentionSensor(KamerplanterEntity, RestoreEntity, BinarySensorE
         if last and last.state not in ("unknown", "unavailable", ""):
             self._attr_is_on = last.state == "on"
             self.async_write_ha_state()
+        # The coordinator only notifies on changed data, so start from its
+        # current data instead of waiting on the restored state.
+        if self.coordinator.data is not None:
+            self._handle_coordinator_update()
 
 
 class SensorOfflineSensor(KamerplanterEntity, RestoreEntity, BinarySensorEntity):
@@ -249,6 +245,10 @@ class LocationNeedsAttentionSensor(
         if last and last.state not in ("unknown", "unavailable", ""):
             self._attr_is_on = last.state == "on"
             self.async_write_ha_state()
+        # The coordinator only notifies on changed data, so start from its
+        # current data instead of waiting on the restored state.
+        if self.coordinator.data is not None:
+            self._handle_coordinator_update()
 
 
 class CareOverdueSensor(KamerplanterEntity, RestoreEntity, BinarySensorEntity):
@@ -284,6 +284,10 @@ class CareOverdueSensor(KamerplanterEntity, RestoreEntity, BinarySensorEntity):
         if last and last.state not in ("unknown", "unavailable", ""):
             self._attr_is_on = last.state == "on"
             self.async_write_ha_state()
+        # The coordinator only notifies on changed data, so start from its
+        # current data instead of waiting on the restored state.
+        if self.coordinator.data is not None:
+            self._handle_coordinator_update()
 
 
 class _IpmPlantBinarySensor(KamerplanterEntity, RestoreEntity, BinarySensorEntity):
