@@ -284,18 +284,6 @@ async def test_request_respects_caller_overrides() -> None:
 
 
 @pytest.mark.asyncio
-async def test_notifications_url_has_no_trailing_slash() -> None:
-    """The notifications collection is requested without a trailing slash."""
-    session = _make_session()
-    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
-
-    await api.async_get_notifications()
-
-    _, url = session.request.call_args.args[:2]
-    assert url == "http://host:8000/api/v1/t/t1/notifications"
-
-
-@pytest.mark.asyncio
 async def test_request_sends_active_tenant_header() -> None:
     """The tenant slug travels as X-Active-Tenant so global plant routes resolve."""
     session = _make_session()

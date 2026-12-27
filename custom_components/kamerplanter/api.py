@@ -563,12 +563,6 @@ class KamerplanterApi:
             params={"days_ahead": _WATERING_SCHEDULE_DAYS},
         )
 
-    async def async_get_care_dashboard(self) -> list[dict[str, Any]]:
-        """Fetch care dashboard entries (due dates per plant and reminder type)."""
-        return await self._request(
-            "GET", f"{self._tenant_prefix}/care-reminders/dashboard"
-        )
-
     async def async_start_task(self, task_key: str) -> dict[str, Any]:
         """Mark a task as started via the start endpoint."""
         return await self._request(
@@ -615,15 +609,6 @@ class KamerplanterApi:
             f"{self._tenant_prefix}/tanks/{tank_key}/fills",
             json=payload,
         )
-
-    async def async_get_tank_active_plans(self, tank_key: str) -> list[dict[str, Any]]:
-        """Fetch active nutrient plans for a tank."""
-        try:
-            return await self._request(
-                "GET", f"{self._tenant_prefix}/tanks/{tank_key}/active-nutrient-plans"
-            )
-        except KamerplanterApiError:
-            return []
 
     async def async_get_tank_latest_fill(self, tank_key: str) -> dict[str, Any] | None:
         """Fetch the latest fill event for a tank."""
@@ -683,24 +668,6 @@ class KamerplanterApi:
 
     # --- Notification endpoints (REQ-030) ---
 
-    async def async_get_notifications(
-        self, limit: int = 50, unread_only: bool = False
-    ) -> list[dict[str, Any]]:
-        """Fetch notifications for the current user."""
-        params: dict[str, Any] = {"limit": limit}
-        if unread_only:
-            params["unread_only"] = "true"
-        return await self._request(
-            "GET", f"{self._tenant_prefix}/notifications", params=params
-        )
-
-    async def async_get_notification_count(self) -> int:
-        """Fetch unread notification count."""
-        result = await self._request(
-            "GET", f"{self._tenant_prefix}/notifications/count"
-        )
-        return int(result.get("count", 0))
-
     async def async_confirm_care_reminder(
         self, notification_key: str, action: str = "confirmed"
     ) -> dict[str, Any]:
@@ -709,16 +676,6 @@ class KamerplanterApi:
             "POST",
             f"{self._tenant_prefix}/notifications/{notification_key}/act",
             params={"action_id": _CARE_ACTION_IDS[action]},
-        )
-
-    async def async_mark_notification_read(
-        self, notification_key: str
-    ) -> dict[str, Any]:
-        """Mark a notification as read."""
-        return await self._request(
-            "POST",
-            f"{self._tenant_prefix}/notifications/{notification_key}/read",
-            json={},
         )
 
     # --- IPM / Integrated Pest Management (REQ-010) ---
