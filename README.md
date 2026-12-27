@@ -63,7 +63,7 @@ Configurable under **Settings > Devices & Services > Kamerplanter > Configure**:
 |--------|---------|---------|-------------|
 | Plants | 300s | 120s | Plant instances, phases, dosages (also drives the run coordinator) |
 | Locations | 300s | 120s | Sites, tanks, runs |
-| Alerts | 60s | 30s | Overdue tasks, sensor offline |
+| Alerts | 60s | 30s | Overdue tasks |
 | Tasks | 300s | 120s | Pending tasks |
 | IPM (Integrated Pest Management) | 120s | 60s | Pest pressure, harvest waiting period, inspection |
 | Weather | 1800s | 600s | Per-site frost forecast |
@@ -93,7 +93,6 @@ Configurable under **Settings > Devices & Services > Kamerplanter > Configure**:
 |--------|-------------|
 | `binary_sensor.kp_{key}_needs_attention` | Plant has overdue tasks |
 | `binary_sensor.kp_loc_{key}_needs_attention` | Location has overdue tasks |
-| `binary_sensor.kp_sensor_offline` | At least one sensor is offline |
 | `binary_sensor.kp_care_overdue` | Care tasks overdue (attribute: `overdue_count`) |
 | `binary_sensor.kp_{key}_harvest_safe` | Harvest waiting period elapsed — safe to harvest |
 | `binary_sensor.kp_{key}_pest_alert` | Pest/disease pressure detected |

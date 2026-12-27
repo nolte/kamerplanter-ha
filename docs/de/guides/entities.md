@@ -131,7 +131,6 @@ Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewäh
 |--------|-------------|-------------|
 | `binary_sensor.kp_{key}_needs_attention` | Pflanze hat überfällige Aufgaben | Alert |
 | `binary_sensor.kp_loc_{key}_needs_attention` | Standort hat überfällige Aufgaben | Alert |
-| `binary_sensor.kp_sensor_offline` | Mindestens ein Sensor offline | Alert |
 | `binary_sensor.kp_care_overdue` | Pflege-Aufgaben überfällig | Alert |
 | `binary_sensor.kp_{key}_harvest_safe` | Ernte unbedenklich (Karenzzeit — Wartezeit vor der Ernte — abgelaufen) | IPM |
 | `binary_sensor.kp_{key}_pest_alert` | Schädlingsbefall erkannt | IPM |

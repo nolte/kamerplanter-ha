@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+import re
 from typing import Any
 
 import voluptuous as vol
@@ -16,9 +17,12 @@ from homeassistant.config_entries import (
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from homeassistant.const import CONF_URL
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from yarl import URL
 
 from .api import (
+    API_PATH_RE,
     KamerplanterApi,
     KamerplanterAuthError,
     KamerplanterConnectionError,
@@ -53,6 +57,9 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# What a version shown in the discovery dialog may consist of.
+_VERSION_RE = re.compile(r"[\w.+\-]{1,32}")
 
 OPTIONS_SCHEMA = vol.Schema(
     {
@@ -114,81 +121,9 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._base_url = user_input[CONF_URL].rstrip("/")
             self._api_key = user_input.get(CONF_API_KEY) or None
-            session = async_get_clientsession(self.hass)
-
-            # Probe health endpoint (no auth needed). Every API call in this
-            # flow catches both error classes plus a broad fallback so a
-            # behandelbarer Fehler never surfaces as a raw "unknown" abort.
-            api_no_auth = KamerplanterApi(
-                base_url=self._base_url,
-                session=session,
-                api_path=self._api_path,
-            )
-            try:
-                health = await api_no_auth.async_get_health()
-                self._server_version = health.get("version", "unknown")
-                server_mode = health.get("mode", "full")
-                self._light_mode = server_mode == "light"
-            except KamerplanterAuthError:
-                errors["base"] = "invalid_auth"
-            except KamerplanterPermissionError:
-                errors["base"] = "access_denied"
-            except KamerplanterConnectionError:
-                errors["base"] = "cannot_connect"
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("Unexpected error probing Kamerplanter health")
-                errors["base"] = "unknown"
-
-            # Light mode (REQ-027): LightAuthProvider skips authentication
-            api = KamerplanterApi(
-                base_url=self._base_url,
-                session=session,
-                api_key=self._api_key,
-                api_path=self._api_path,
-            )
-            if not errors and not self._light_mode:
-                if not self._api_key:
-                    errors["base"] = "invalid_auth"
-                else:
-                    try:
-                        await api.async_get_current_user()
-                    except KamerplanterAuthError:
-                        errors["base"] = "invalid_auth"
-                    except KamerplanterPermissionError:
-                        errors["base"] = "access_denied"
-                    except KamerplanterConnectionError:
-                        errors["base"] = "cannot_connect"
-                    except Exception:  # noqa: BLE001
-                        _LOGGER.exception("Unexpected error validating credentials")
-                        errors["base"] = "unknown"
-
-            # Fetch available tenants
+            errors = await self._async_validate_connection()
             if not errors:
-                try:
-                    self._tenants = await api.async_get_tenants()
-                except KamerplanterAuthError:
-                    errors["base"] = "invalid_auth"
-                except KamerplanterPermissionError:
-                    errors["base"] = "access_denied"
-                except KamerplanterConnectionError:
-                    errors["base"] = "cannot_connect"
-                except Exception:  # noqa: BLE001
-                    _LOGGER.exception("Unexpected error fetching tenants")
-                    errors["base"] = "unknown"
-
-            if not errors and not self._tenants:
-                errors["base"] = "no_tenants"
-
-            if not errors:
-                # Single tenant: auto-select, skip step 2
-                if len(self._tenants) == 1:
-                    tenant_slug = self._tenants[0]["slug"]
-                    await self.async_set_unique_id(f"{self._base_url}_{tenant_slug}")
-                    self._abort_if_unique_id_configured()
-                    return self._create_entry(tenant_slug=tenant_slug)
-
-                # Multiple tenants: show selection
-                return await self.async_step_tenant()
+                return await self._async_finish()
 
         return self.async_show_form(
             step_id="user",
@@ -201,10 +136,7 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Step 2: Select tenant."""
         if user_input is not None:
-            tenant_slug = user_input[CONF_TENANT_SLUG]
-            await self.async_set_unique_id(f"{self._base_url}_{tenant_slug}")
-            self._abort_if_unique_id_configured()
-            return self._create_entry(tenant_slug=tenant_slug)
+            return await self._async_create_tenant_entry(user_input[CONF_TENANT_SLUG])
 
         tenant_options = {t["slug"]: t["name"] for t in self._tenants}
         schema = vol.Schema(
@@ -214,87 +146,45 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(step_id="tenant", data_schema=schema)
 
-    # --- Zeroconf Discovery Flow ---
-
-    async def async_step_zeroconf(
-        self, discovery_info: ZeroconfServiceInfo
-    ) -> ConfigFlowResult:
-        """Handle mDNS/Zeroconf discovery of a Kamerplanter backend."""
-        properties = discovery_info.properties
-
-        instance_id = properties.get("instance_id", "")
-        version = properties.get("version", "unknown")
-        mode = properties.get("mode", "full")
-        api_path = properties.get("api_path") or DEFAULT_API_PATH
-        scheme = (properties.get("scheme") or "http").lower()
-        if scheme not in ("http", "https"):
-            scheme = "http"
-        tenant = properties.get("tenant")
-
-        if not instance_id:
-            return self.async_abort(reason="missing_instance_id")
-
-        self._api_path = api_path
-
-        # Deduplicate by instance_id (+ tenant if provided)
-        unique_suffix = f"{instance_id}_{tenant}" if tenant else instance_id
-        await self.async_set_unique_id(unique_suffix)
-        self._base_url = self._build_url(discovery_info, scheme=scheme)
-        self._abort_if_unique_id_configured(
-            updates={CONF_URL: self._base_url, CONF_API_PATH: self._api_path}
-        )
-
-        self._server_version = version
-        self._light_mode = mode == "light"
-        self._instance_id = instance_id
-
-        self.context["title_placeholders"] = {
-            "name": discovery_info.name.split(".")[0],
-            "host": str(discovery_info.host) if discovery_info.host else "unknown",
-        }
-
-        # Health-check before showing dialog
+    async def _async_validate_connection(self) -> dict[str, str]:
+        """Check URL and API key and load the tenants; return the form errors."""
+        errors: dict[str, str] = {}
         session = async_get_clientsession(self.hass)
+
+        # Probe health endpoint (no auth needed). Every API call in this
+        # flow catches both error classes plus a broad fallback so a
+        # behandelbarer Fehler never surfaces as a raw "unknown" abort.
         api_no_auth = KamerplanterApi(
             base_url=self._base_url,
             session=session,
             api_path=self._api_path,
         )
         try:
-            await api_no_auth.async_get_health()
+            health = await api_no_auth.async_get_health()
+            self._server_version = health.get("version", "unknown")
+            server_mode = health.get("mode", "full")
+            self._light_mode = server_mode == "light"
+        except KamerplanterAuthError:
+            errors["base"] = "invalid_auth"
+        except KamerplanterPermissionError:
+            errors["base"] = "access_denied"
         except KamerplanterConnectionError:
-            return self.async_abort(reason="cannot_connect")
+            errors["base"] = "cannot_connect"
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Unexpected error probing Kamerplanter health")
+            errors["base"] = "unknown"
 
-        if tenant:
-            self._tenants = [{"slug": tenant, "name": tenant}]
-
-        return await self.async_step_discovery_confirm()
-
-    async def async_step_discovery_confirm(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Confirm discovered Kamerplanter instance and collect API key."""
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            self._api_key = user_input.get(CONF_API_KEY) or None
-
-            if not self._light_mode:
-                if not self._api_key:
-                    errors["base"] = "invalid_auth"
-                    return self.async_show_form(
-                        step_id="discovery_confirm",
-                        data_schema=self._discovery_confirm_schema(),
-                        description_placeholders=self._discovery_placeholders(),
-                        errors=errors,
-                    )
-                session = async_get_clientsession(self.hass)
-                api = KamerplanterApi(
-                    base_url=self._base_url,
-                    session=session,
-                    api_key=self._api_key,
-                    api_path=self._api_path,
-                )
+        # Light mode (REQ-027): LightAuthProvider skips authentication
+        api = KamerplanterApi(
+            base_url=self._base_url,
+            session=session,
+            api_key=self._api_key,
+            api_path=self._api_path,
+        )
+        if not errors and not self._light_mode:
+            if not self._api_key:
+                errors["base"] = "invalid_auth"
+            else:
                 try:
                     await api.async_get_current_user()
                 except KamerplanterAuthError:
@@ -306,59 +196,124 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
                 except Exception:  # noqa: BLE001
                     _LOGGER.exception("Unexpected error validating credentials")
                     errors["base"] = "unknown"
-                if errors:
-                    return self.async_show_form(
-                        step_id="discovery_confirm",
-                        data_schema=self._discovery_confirm_schema(),
-                        description_placeholders=self._discovery_placeholders(),
-                        errors=errors,
-                    )
 
-            # Fetch tenants if not already known from TXT record
-            if not self._tenants:
-                session = async_get_clientsession(self.hass)
-                api = KamerplanterApi(
-                    base_url=self._base_url,
-                    session=session,
-                    api_key=self._api_key,
-                    api_path=self._api_path,
-                )
-                try:
-                    self._tenants = await api.async_get_tenants()
-                except KamerplanterAuthError:
-                    errors["base"] = "invalid_auth"
-                except KamerplanterPermissionError:
-                    errors["base"] = "access_denied"
-                except KamerplanterConnectionError:
-                    errors["base"] = "cannot_connect"
-                except Exception:  # noqa: BLE001
-                    _LOGGER.exception("Unexpected error fetching tenants")
-                    errors["base"] = "unknown"
-                if errors:
-                    return self.async_show_form(
-                        step_id="discovery_confirm",
-                        data_schema=self._discovery_confirm_schema(),
-                        description_placeholders=self._discovery_placeholders(),
-                        errors=errors,
-                    )
+        # Fetch available tenants (a discovery may have announced one already)
+        if not errors and not self._tenants:
+            try:
+                self._tenants = await api.async_get_tenants()
+            except KamerplanterAuthError:
+                errors["base"] = "invalid_auth"
+            except KamerplanterPermissionError:
+                errors["base"] = "access_denied"
+            except KamerplanterConnectionError:
+                errors["base"] = "cannot_connect"
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Unexpected error fetching tenants")
+                errors["base"] = "unknown"
 
-                if not self._tenants:
-                    return self.async_abort(reason="no_tenants")
+        if not errors and not self._tenants:
+            errors["base"] = "no_tenants"
 
-                if len(self._tenants) > 1:
-                    return await self.async_step_tenant()
+        return errors
 
-            tenant_slug = self._tenants[0]["slug"]
-            await self.async_set_unique_id(f"{self._instance_id}_{tenant_slug}")
-            self._abort_if_unique_id_configured(
-                updates={CONF_URL: self._base_url, CONF_API_PATH: self._api_path}
-            )
-            return self._create_entry(tenant_slug=tenant_slug)
+    async def _async_finish(self) -> ConfigFlowResult:
+        """Create the entry, asking for the tenant first if there are several."""
+        if len(self._tenants) == 1:
+            return await self._async_create_tenant_entry(self._tenants[0]["slug"])
+        return await self.async_step_tenant()
+
+    async def _async_create_tenant_entry(self, tenant_slug: str) -> ConfigFlowResult:
+        """Create the entry unless this server and tenant are configured already.
+
+        Manual setup and discovery share the URL-based unique_id. Entries that
+        earlier versions created from a discovery carry an instance-based one,
+        so the stored URL and tenant are compared as well.
+        """
+        await self.async_set_unique_id(f"{self._base_url}_{tenant_slug}")
+        self._abort_if_unique_id_configured()
+        self._async_abort_entries_match(
+            {CONF_URL: self._base_url, CONF_TENANT_SLUG: tenant_slug}
+        )
+        return self._create_entry(tenant_slug=tenant_slug)
+
+    # --- Zeroconf Discovery Flow ---
+
+    async def async_step_zeroconf(
+        self, discovery_info: ZeroconfServiceInfo
+    ) -> ConfigFlowResult:
+        """Handle mDNS/Zeroconf discovery of a Kamerplanter backend.
+
+        The backend announces ``version``, ``mode``, ``api_path`` and
+        ``instance_id``. A TXT record without a value arrives as ``None``. The
+        tenant is always asked from the server.
+        """
+        properties = discovery_info.properties
+
+        instance_id = properties.get("instance_id")
+        if not instance_id:
+            return self.async_abort(reason="missing_instance_id")
+
+        self._base_url = self._build_url(discovery_info)
+        self._abort_if_server_configured(discovery_info, instance_id)
+
+        # Only identifies the discovery itself (parallel or ignored ones). The
+        # entry gets its unique_id once URL and tenant are known.
+        await self.async_set_unique_id(instance_id)
+        self._abort_if_unique_id_configured()
+
+        # TXT values are whatever a device on the network sends: only a
+        # well-formed path is kept, and the version is shown in the dialog.
+        api_path = properties.get("api_path") or ""
+        version = properties.get("version") or ""
+        self._api_path = (
+            api_path if API_PATH_RE.fullmatch(api_path) else DEFAULT_API_PATH
+        )
+        self._server_version = version if _VERSION_RE.fullmatch(version) else "unknown"
+        self._light_mode = properties.get("mode") == "light"
+        self._instance_id = instance_id
+
+        self.context["title_placeholders"] = {"url": self._base_url}
+
+        # No connection check here: the URL is a guess, and a wrong one must be
+        # correctable in the form instead of hiding the discovery.
+        return await self.async_step_discovery_confirm()
+
+    @callback
+    def _abort_if_server_configured(
+        self, discovery_info: ZeroconfServiceInfo, instance_id: str
+    ) -> None:
+        """Abort if an entry of the announced server exists.
+
+        The entry is left as it is. An announcement is unauthenticated, so
+        following it to a new address would send the stored API key to whoever
+        announces the instance id. A moved server is set via reconfigure, which
+        checks the key against the new address.
+        """
+        if any(
+            entry.data.get(CONF_INSTANCE_ID) == instance_id
+            or self._is_announced_address(entry.data.get(CONF_URL, ""), discovery_info)
+            for entry in self._async_current_entries(include_ignore=False)
+        ):
+            raise AbortFlow("already_configured")
+
+    async def async_step_discovery_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Let the user check the URL and enter the API key."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            self._base_url = user_input[CONF_URL].rstrip("/")
+            self._api_key = user_input.get(CONF_API_KEY) or None
+            errors = await self._async_validate_connection()
+            if not errors:
+                return await self._async_finish()
 
         return self.async_show_form(
             step_id="discovery_confirm",
             data_schema=self._discovery_confirm_schema(),
             description_placeholders=self._discovery_placeholders(),
+            errors=errors,
         )
 
     # --- Reauth Flow ---
@@ -456,8 +411,8 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
                     data_updates[CONF_API_PATH] = DEFAULT_API_PATH
 
                 # Keep a URL-derived unique_id in sync when the server URL
-                # changes. User-flow entries key on "{url}_{tenant}"; leave
-                # instance-based zeroconf unique_ids untouched.
+                # changes. Entries key on "{url}_{tenant}"; leave the
+                # instance-based ones of earlier discoveries untouched.
                 abort_kwargs: dict[str, Any] = {"data_updates": data_updates}
                 old_url = reconfigure_entry.data.get(CONF_URL, "")
                 tenant_slug = reconfigure_entry.data.get(CONF_TENANT_SLUG)
@@ -506,34 +461,44 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     @staticmethod
-    def _build_url(discovery_info: ZeroconfServiceInfo, scheme: str = "http") -> str:
-        """Build base URL (scheme://host:port) from Zeroconf discovery info.
+    def _build_url(discovery_info: ZeroconfServiceInfo) -> str:
+        """Guess the base URL of a discovered backend.
 
-        Scheme defaults to ``http`` and is overridden by the ``scheme`` TXT
-        property advertised by the backend. Only ``http`` and ``https`` are
-        accepted; anything else is coerced to ``http`` by the caller.
+        The backend does not announce a scheme: assume ``https`` on port 443 and
+        ``http`` elsewhere. Default ports are left out, as a user would type it.
         """
-        host = str(discovery_info.host) if discovery_info.host else "unknown"
         port = discovery_info.port
-        # IPv6 addresses in brackets
-        if ":" in host:
-            host = f"[{host}]"
-        return f"{scheme}://{host}:{port}"
+        scheme = "https" if port == 443 else "http"
+        url = URL.build(scheme=scheme, host=discovery_info.host, port=port)
+        return str(url).rstrip("/")
+
+    @staticmethod
+    def _is_announced_address(url: str, discovery_info: ZeroconfServiceInfo) -> bool:
+        """Whether a configured URL points at the announced host and port.
+
+        The scheme is ignored, as the backend does not announce it.
+        """
+        try:
+            parsed = URL(url)
+            host, port = parsed.host, parsed.port
+        except ValueError:
+            return False
+        hosts = {str(ip) for ip in discovery_info.ip_addresses}
+        hosts.add(discovery_info.hostname.rstrip(".").lower())
+        return host in hosts and port == discovery_info.port
 
     def _discovery_confirm_schema(self) -> vol.Schema:
-        """Schema for discovery confirmation (API key only)."""
-        if self._light_mode:
-            return vol.Schema({})
-        return vol.Schema(
-            {
-                vol.Required(CONF_API_KEY): str,
-            }
-        )
+        """Schema for discovery confirmation (URL, plus API key in full mode)."""
+        schema: dict[vol.Marker, Any] = {
+            vol.Required(CONF_URL, default=self._base_url): str
+        }
+        if not self._light_mode:
+            schema[vol.Required(CONF_API_KEY)] = str
+        return vol.Schema(schema)
 
     def _discovery_placeholders(self) -> dict[str, str]:
         """Placeholders for discovery confirmation description."""
         return {
-            "url": self._base_url,
             "version": self._server_version,
             "mode": "Light" if self._light_mode else "Full",
         }

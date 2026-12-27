@@ -24,7 +24,7 @@ DEFAULT_REQUEST_TIMEOUT: ClientTimeout = ClientTimeout(total=30)
 # alphabet (or a `..` traversal segment) is rejected — mDNS responders are
 # only as trustworthy as the LAN, so we refuse to ship a bearer token down
 # a path the operator cannot recognise.
-_API_PATH_RE = re.compile(r"^/(?:[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-]+)*)?$")
+API_PATH_RE = re.compile(r"^/(?:[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-]+)*)?$")
 DEFAULT_API_PATH = "/api"
 
 
@@ -159,7 +159,7 @@ class KamerplanterApi:
         self.api_path = self.api_path.rstrip("/")
         # Empty path is legal (mounted at the host root); anything else has
         # to match the safe-alphabet whitelist.
-        if self.api_path and not _API_PATH_RE.fullmatch(self.api_path):
+        if self.api_path and not API_PATH_RE.fullmatch(self.api_path):
             _LOGGER.warning(
                 "Rejecting api_path %r (contains characters outside the safe "
                 "alphabet); falling back to %s",

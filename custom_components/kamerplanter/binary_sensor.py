@@ -9,7 +9,6 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -105,11 +104,8 @@ async def async_setup_entry(
                 SiteFrostForecastSensor(weather_coordinator, entry, site_key, dev)
             )
 
-    # Global sensor offline — under server device
+    # Care overdue (server device) — true when at least one task is overdue (REQ-030)
     srv_dev = server_device_info(entry)
-    entities.append(SensorOfflineSensor(alert_coordinator, entry, srv_dev))
-
-    # Care overdue — true when at least one task is overdue (REQ-030)
     entities.append(CareOverdueSensor(alert_coordinator, entry, srv_dev))
 
     async_add_entities(entities)
@@ -153,40 +149,6 @@ class PlantNeedsAttentionSensor(KamerplanterEntity, RestoreEntity, BinarySensorE
         # current data instead of waiting on the restored state.
         if self.coordinator.data is not None:
             self._handle_coordinator_update()
-
-
-class SensorOfflineSensor(KamerplanterEntity, RestoreEntity, BinarySensorEntity):
-    """Binary sensor indicating sensor connectivity issues."""
-
-    _attr_translation_key = "sensor_offline"
-    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-
-    def __init__(
-        self,
-        coordinator: KamerplanterAlertCoordinator,
-        entry: ConfigEntry,
-        device_info: DeviceInfo,
-    ) -> None:
-        super().__init__(coordinator, entry.entry_id, device_info)
-        self._attr_unique_id = f"{entry.entry_id}_kp_sensor_offline"
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        if self.coordinator.data:
-            self._attr_is_on = any(
-                a.get("type") == "sensor_offline" for a in self.coordinator.data
-            )
-        else:
-            self._attr_is_on = False
-        self.async_write_ha_state()
-
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        last = await self.async_get_last_state()
-        if last and last.state not in ("unknown", "unavailable", ""):
-            self._attr_is_on = last.state == "on"
-            self.async_write_ha_state()
 
 
 class LocationNeedsAttentionSensor(

@@ -14,6 +14,7 @@ from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -74,6 +75,12 @@ LOVELACE_DOCS_URL = (
     "docs/en/guides/lovelace-cards.md"
 )
 
+# Entities that earlier versions created and this one no longer has, as
+# (platform, unique_id suffix after "{entry_id}_").
+_REMOVED_ENTITIES: tuple[tuple[str, str], ...] = (
+    ("binary_sensor", "kp_sensor_offline"),
+)
+
 
 @dataclass
 class KamerplanterRuntimeData:
@@ -90,6 +97,8 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: KamerplanterConfigEntry
 ) -> bool:
     """Set up Kamerplanter from a config entry."""
+    _async_remove_dropped_entities(hass, entry)
+
     session: ClientSession = async_get_clientsession(hass)
 
     api = KamerplanterApi(
@@ -182,6 +191,25 @@ async def async_setup_entry(
         await _async_register_lovelace_resources(hass, js_files)
 
     return True
+
+
+@callback
+def _async_remove_dropped_entities(
+    hass: HomeAssistant, entry: KamerplanterConfigEntry
+) -> None:
+    """Remove registry entries of entities this version no longer has.
+
+    Unlike the device cleanup this depends on no backend data: the entity class
+    is gone, so the registry entry is orphaned whatever the backend reports.
+    """
+    entity_reg = er.async_get(hass)
+    for platform, suffix in _REMOVED_ENTITIES:
+        entity_id = entity_reg.async_get_entity_id(
+            platform, DOMAIN, f"{entry.entry_id}_{suffix}"
+        )
+        if entity_id is not None:
+            _LOGGER.debug("Removing dropped Kamerplanter entity %s", entity_id)
+            entity_reg.async_remove(entity_id)
 
 
 @callback

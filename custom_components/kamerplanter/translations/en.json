@@ -33,8 +33,9 @@
       },
       "discovery_confirm": {
         "title": "Kamerplanter discovered",
-        "description": "A Kamerplanter backend was found at **{url}** (version {version}, mode: {mode}).\n\nDo you want to set up this instance?",
+        "description": "A Kamerplanter backend announced itself on your network (version {version}, mode: {mode}).\n\nThe announcement does not say whether the backend uses HTTPS or a reverse proxy, so the URL below is a suggestion. Check it and correct it if needed.",
         "data": {
+          "url": "URL",
           "api_key": "API Key (kp_...)"
         }
       }
@@ -174,9 +175,6 @@
     "binary_sensor": {
       "needs_attention": {
         "name": "Needs Attention"
-      },
-      "sensor_offline": {
-        "name": "Sensor Offline"
       },
       "care_overdue": {
         "name": "Care Overdue"

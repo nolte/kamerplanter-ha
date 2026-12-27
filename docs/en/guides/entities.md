@@ -131,7 +131,6 @@ The integration creates entities for you. You get one set per selected plant, lo
 |--------|------------|-------------|
 | `binary_sensor.kp_{key}_needs_attention` | Plant has overdue tasks | Alert |
 | `binary_sensor.kp_loc_{key}_needs_attention` | Location has overdue tasks | Alert |
-| `binary_sensor.kp_sensor_offline` | At least one sensor is offline | Alert |
 | `binary_sensor.kp_care_overdue` | Care tasks overdue | Alert |
 | `binary_sensor.kp_{key}_harvest_safe` | Harvest safe (waiting period elapsed) | IPM |
 | `binary_sensor.kp_{key}_pest_alert` | Pest infestation detected | IPM |

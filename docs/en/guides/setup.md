@@ -98,7 +98,7 @@ Configurable under **Settings** > **Integrations** > **Kamerplanter** > **Config
 |-------------|---------|---------|------|
 | **Plant** | 300s | 120s | Plants, phases, dosages (also drives the Run coordinator) |
 | **Location** | 300s | 120s | Locations, tanks, fill levels |
-| **Alert** | 60s | 30s | Overdue tasks, sensor offline |
+| **Alert** | 60s | 30s | Overdue tasks |
 | **Task** | 300s | 120s | Pending tasks |
 | **IPM** (Integrated Pest Management) | 120s | 60s | Pest pressure, waiting period, harvest safety |
 | **Weather** | 1800s | 600s | Per-site frost forecast |

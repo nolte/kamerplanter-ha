@@ -52,10 +52,13 @@ def _make_zeroconf_info(
     tenant: str | None = None,
     host: str = "192.168.1.42",
     port: int = 8000,
-    scheme: str | None = None,
+    extra: dict[str, str | None] | None = None,
 ) -> ZeroconfServiceInfo:
-    """Build a ZeroconfServiceInfo fixture matching the Kamerplanter TXT records."""
-    properties: dict[str, str] = {
+    """Build discovery info with the TXT records the backend announces.
+
+    ``extra`` overrides or adds records (``None`` = a key without a value).
+    """
+    properties: dict[str, str | None] = {
         "version": version,
         "mode": mode,
         "api_path": api_path,
@@ -64,8 +67,7 @@ def _make_zeroconf_info(
         properties["instance_id"] = instance_id
     if tenant is not None:
         properties["tenant"] = tenant
-    if scheme is not None:
-        properties["scheme"] = scheme
+    properties.update(extra or {})
 
     ip = IPv4Address(host)
     return ZeroconfServiceInfo(
@@ -77,6 +79,42 @@ def _make_zeroconf_info(
         name=f"Kamerplanter ({instance_id or 'unknown'})._kamerplanter._tcp.local.",
         properties=properties,
     )
+
+
+def _suggested_url(result) -> str:
+    """Return the URL the discovery form is prefilled with."""
+    return result["data_schema"]({CONF_API_KEY: "kp_test"})[CONF_URL]
+
+
+async def _discover(hass: HomeAssistant, **kwargs):
+    """Start a discovery flow."""
+    return await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=_make_zeroconf_info(**kwargs),
+    )
+
+
+def _add_entry(
+    hass: HomeAssistant,
+    *,
+    unique_id: str,
+    url: str,
+    tenant: str = "garden",
+    instance_id: str | None = None,
+) -> MockConfigEntry:
+    """Add a configured entry."""
+    data = {
+        CONF_URL: url,
+        CONF_API_KEY: "kp_existing",
+        CONF_TENANT_SLUG: tenant,
+        "light_mode": False,
+    }
+    if instance_id:
+        data[CONF_INSTANCE_ID] = instance_id
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=unique_id, data=data)
+    entry.add_to_hass(hass)
+    return entry
 
 
 @pytest.fixture
@@ -248,7 +286,7 @@ async def test_zeroconf_flow_success_full_mode(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "discovery_confirm"
-    assert result["description_placeholders"]["url"] == "http://192.168.1.42:8000"
+    assert _suggested_url(result) == "http://192.168.1.42:8000"
     assert result["description_placeholders"]["mode"] == "Full"
     assert result["description_placeholders"]["version"] == "1.0.0"
 
@@ -307,28 +345,35 @@ async def test_zeroconf_flow_missing_instance_id_aborts(
     assert result["reason"] == "missing_instance_id"
 
 
-async def test_zeroconf_flow_cannot_connect_aborts(
+async def test_zeroconf_flow_unreachable_guess_is_correctable(
     hass: HomeAssistant, mock_api_cls
 ) -> None:
-    """Discovery with an unreachable host aborts before prompting for credentials."""
-    from custom_components.kamerplanter.api import KamerplanterConnectionError
+    """A wrong URL guess (HTTPS setup) keeps the form open for a correction."""
+    result = await _discover(hass)
+    assert result["type"] is FlowResultType.FORM
 
     mock_api_cls.async_get_health.side_effect = KamerplanterConnectionError("fail")
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_ZEROCONF},
-        data=_make_zeroconf_info(),
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_API_KEY: "kp_test"}
     )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+    assert result["errors"] == {"base": "cannot_connect"}
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "cannot_connect"
+    mock_api_cls.async_get_health.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_URL: "https://kp.example.com/", CONF_API_KEY: "kp_test"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_URL] == "https://kp.example.com"
+    assert result["result"].unique_id == "https://kp.example.com_garden"
 
 
 async def test_zeroconf_flow_duplicate_instance_aborts(
     hass: HomeAssistant, mock_api_cls
 ) -> None:
-    """A second discovery for a known instance_id aborts and refreshes the URL."""
+    """A discovery for a known instance_id aborts and leaves the entry alone."""
     existing = MockConfigEntry(
         domain=DOMAIN,
         unique_id="kp-homelab-01",
@@ -350,13 +395,13 @@ async def test_zeroconf_flow_duplicate_instance_aborts(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert existing.data[CONF_URL] == "http://192.168.1.42:8000"
+    assert existing.data[CONF_URL] == "http://10.0.0.5:8000"
 
 
-async def test_zeroconf_flow_tenant_txt_shortcut(
+async def test_zeroconf_flow_ignores_announced_tenant(
     hass: HomeAssistant, mock_api_cls
 ) -> None:
-    """A tenant TXT record skips the tenant lookup and scopes the unique_id."""
+    """The tenant comes from the server, never from the announcement."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": config_entries.SOURCE_ZEROCONF},
@@ -366,9 +411,8 @@ async def test_zeroconf_flow_tenant_txt_shortcut(
         result["flow_id"], user_input={CONF_API_KEY: "kp_test"}
     )
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_TENANT_SLUG] == "indoor"
-    assert mock_api_cls.async_get_tenants.await_count == 0
+    assert mock_api_cls.async_get_tenants.await_count == 1
+    assert result.get("data", {}).get(CONF_TENANT_SLUG) != "indoor"
 
 
 async def test_zeroconf_flow_default_api_path_not_persisted(
@@ -445,38 +489,164 @@ async def test_zeroconf_flow_empty_api_path_falls_back_to_default(
     assert CONF_API_PATH not in result["data"]
 
 
-async def test_zeroconf_flow_https_scheme_from_txt(
-    hass: HomeAssistant, mock_api_cls
+@pytest.mark.parametrize(
+    ("port", "expected"),
+    [
+        (443, "https://192.168.1.42"),
+        (80, "http://192.168.1.42"),
+        (8443, "http://192.168.1.42:8443"),
+    ],
+)
+async def test_zeroconf_flow_guesses_scheme_from_port(
+    hass: HomeAssistant, mock_api_cls, port: int, expected: str
 ) -> None:
-    """An ``https`` scheme TXT property builds an https:// base URL."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_ZEROCONF},
-        data=_make_zeroconf_info(scheme="https", port=8443),
-    )
+    """The announcement has no scheme, so only the port hints at it."""
+    result = await _discover(hass, port=port)
+    assert _suggested_url(result) == expected
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"version": None, "mode": None, "api_path": None},
+        {"mode": "LIGHT?", "api_path": "../../x y", "scheme": "javascript"},
+        {"tenant": None, "unknown_key": None},
+    ],
+)
+async def test_zeroconf_flow_odd_txt_values(
+    hass: HomeAssistant, mock_api_cls, extra: dict[str, str | None]
+) -> None:
+    """Empty or unexpected TXT values still lead to a usable form."""
+    result = await _discover(hass, extra=extra)
+    assert result["type"] is FlowResultType.FORM
+    assert _suggested_url(result) == "http://192.168.1.42:8000"
+
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input={CONF_API_KEY: "kp_test"}
     )
-
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_URL] == "https://192.168.1.42:8443"
 
 
-async def test_zeroconf_flow_invalid_scheme_falls_back_to_http(
+async def test_zeroconf_flow_instance_id_without_value_aborts(
     hass: HomeAssistant, mock_api_cls
 ) -> None:
-    """A bogus scheme value is coerced to http to prevent URL injection."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_ZEROCONF},
-        data=_make_zeroconf_info(scheme="javascript"),
-    )
+    """An ``instance_id`` key without a value counts as missing."""
+    result = await _discover(hass, extra={"instance_id": None})
+    assert result["reason"] == "missing_instance_id"
+
+
+async def test_zeroconf_flow_unique_id_matches_manual_setup(
+    hass: HomeAssistant, mock_api_cls
+) -> None:
+    """Discovery and manual setup of one server share the unique_id."""
+    result = await _discover(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input={CONF_API_KEY: "kp_test"}
     )
+    assert result["result"].unique_id == "http://192.168.1.42:8000_garden"
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_URL].startswith("http://")
+    # Neither a repeated discovery nor a manual setup creates a second entry.
+    assert (await _discover(hass))["reason"] == "already_configured"
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USER},
+        data={CONF_URL: "http://192.168.1.42:8000/", CONF_API_KEY: "kp_test"},
+    )
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://192.168.1.42:8000",
+        "https://192.168.1.42:8000",
+        "http://kp-homelab-01.local:8000",
+    ],
+)
+async def test_zeroconf_flow_manual_entry_aborts(
+    hass: HomeAssistant, mock_api_cls, url: str
+) -> None:
+    """A manually configured server is not offered again."""
+    entry = _add_entry(hass, unique_id=f"{url}_garden", url=url)
+
+    result = await _discover(hass)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_URL] == url
+    assert entry.unique_id == f"{url}_garden"
+
+
+async def test_zeroconf_flow_other_server_is_offered(
+    hass: HomeAssistant, mock_api_cls
+) -> None:
+    """Entries of other servers (or with an unusable URL) do not block."""
+    for url in ("http://192.168.1.7:8000", "http://192.168.1.42:9000", "http://[bad"):
+        _add_entry(hass, unique_id=f"{url}_garden", url=url)
+
+    assert (await _discover(hass))["type"] is FlowResultType.FORM
+
+
+async def test_manual_setup_recognises_old_discovery_entry(
+    hass: HomeAssistant, mock_api_cls
+) -> None:
+    """An entry keyed on the instance id is kept and still blocks a duplicate."""
+    entry = _add_entry(
+        hass,
+        unique_id="kp-homelab-01_garden",
+        url="http://192.168.1.42:8000",
+        instance_id="kp-homelab-01",
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USER},
+        data={CONF_URL: "http://192.168.1.42:8000", CONF_API_KEY: "kp_test"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.unique_id == "kp-homelab-01_garden"
+
+
+async def test_zeroconf_flow_never_moves_an_entry(
+    hass: HomeAssistant, mock_api_cls
+) -> None:
+    """An announcement is unauthenticated and must not redirect the API key."""
+    entries = [
+        _add_entry(
+            hass,
+            unique_id="http://10.0.0.5:8000_garden",
+            url="http://10.0.0.5:8000",
+            instance_id="kp-homelab-01",
+        ),
+        _add_entry(
+            hass,
+            unique_id="kp-homelab-01_indoor",
+            url="http://10.0.0.5:8000",
+            tenant="indoor",
+            instance_id="kp-homelab-01",
+        ),
+    ]
+    before = [(dict(e.data), e.unique_id) for e in entries]
+
+    result = await _discover(hass)
+
+    assert result["reason"] == "already_configured"
+    assert [(dict(e.data), e.unique_id) for e in entries] == before
+
+
+@pytest.mark.parametrize("url", ["https://kp.example.com", "https://10.0.0.5"])
+async def test_zeroconf_flow_keeps_user_chosen_url(
+    hass: HomeAssistant, mock_api_cls, url: str
+) -> None:
+    """A host name or a proxy port is never replaced by the announced address."""
+    entry = _add_entry(
+        hass, unique_id=f"{url}_garden", url=url, instance_id="kp-homelab-01"
+    )
+
+    assert (await _discover(hass))["reason"] == "already_configured"
+    assert entry.data[CONF_URL] == url
 
 
 # --- Reconfigure flow ---
@@ -721,3 +891,36 @@ async def test_reauth_checks_tenant_access(
     else:
         assert result["reason"] == "reauth_successful"
         assert entry.data[CONF_API_KEY] == "kp_new"
+
+
+@pytest.mark.parametrize(
+    ("txt", "api_path", "version"),
+    [
+        (
+            {"api_path": "/kp/api", "version": "1.4.0-rc.1+build5"},
+            "/kp/api",
+            "1.4.0-rc.1+build5",
+        ),
+        (
+            {"api_path": "@evil.example/x", "version": "[click](http://evil)"},
+            None,
+            "unknown",
+        ),
+        ({"api_path": "../../x y", "version": "9" * 40}, None, "unknown"),
+    ],
+)
+async def test_zeroconf_flow_only_keeps_well_formed_txt_values(
+    hass: HomeAssistant, mock_api_cls, txt: dict, api_path: str | None, version: str
+) -> None:
+    """A device on the network cannot put text into the dialog or the entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=_make_zeroconf_info(**txt),
+    )
+    assert result["description_placeholders"]["version"] == version
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_API_KEY: "kp_test"}
+    )
+    assert result["data"].get(CONF_API_PATH) == api_path
