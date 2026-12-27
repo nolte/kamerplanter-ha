@@ -39,6 +39,10 @@ _LIST_MAX_PAGES = 10
 # read, so each page is bounded on its own.
 _LIST_PAGE_TIMEOUT = ClientTimeout(total=10)
 
+# Preview window of a run's watering schedule: the most the backend accepts. A
+# shorter window misses the next date of a long watering interval.
+_WATERING_SCHEDULE_DAYS = 90
+
 # Statuses that count as open work. ``GET /tasks`` accepts one status per call,
 # so each is read on its own. ``pending`` comes first: a task started between
 # the two reads then shows up in both (and is deduplicated) instead of neither.
@@ -551,37 +555,12 @@ class KamerplanterApi:
             "planting-runs", {"location_key": location_key}
         )
 
-    async def async_get_plant_instances_by_location(
-        self, location_key: str, all_plants: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        """Select from ``all_plants`` the active ones at a location's slots.
-
-        The caller reads the plants once for all locations instead of paging
-        through the whole collection again for each one.
-        """
-        try:
-            slots = await self._request(
-                "GET",
-                f"{self._tenant_prefix}/slots",
-                params={"location_key": location_key},
-            )
-            plants: list[dict[str, Any]] = []
-            slot_keys = {s.get("key") or s.get("_key", "") for s in slots}
-            for p in all_plants:
-                if p.get("slot_key") in slot_keys and not p.get("removed_on"):
-                    plants.append(p)
-            return plants
-        except KamerplanterApiError:
-            return []
-
-    async def async_get_run_watering_schedule(
-        self, run_key: str, days_ahead: int = 14
-    ) -> dict[str, Any]:
+    async def async_get_run_watering_schedule(self, run_key: str) -> dict[str, Any]:
         """Fetch watering schedule for a planting run."""
         return await self._request(
             "GET",
             f"{self._tenant_prefix}/planting-runs/{run_key}/watering-schedule",
-            params={"days_ahead": days_ahead},
+            params={"days_ahead": _WATERING_SCHEDULE_DAYS},
         )
 
     async def async_get_care_dashboard(self) -> list[dict[str, Any]]:
@@ -674,17 +653,6 @@ class KamerplanterApi:
         except KamerplanterApiError:
             return []
 
-    # --- Growth phases ---
-
-    async def async_get_growth_phase(self, phase_key: str) -> dict[str, Any] | None:
-        """Fetch a single growth phase by key."""
-        try:
-            return await self._request(
-                "GET", f"{self.api_path}/v1/growth-phases/{phase_key}"
-            )
-        except KamerplanterApiError:
-            return None
-
     # --- Care reminders (REQ-022) ---
 
     async def async_get_care_profile(self, plant_key: str) -> dict[str, Any] | None:
@@ -700,7 +668,10 @@ class KamerplanterApi:
     async def async_get_care_history(
         self, plant_key: str, reminder_type: str = "watering", limit: int = 1
     ) -> list[dict[str, Any]]:
-        """Fetch care confirmation history for a plant."""
+        """Fetch care confirmation history for a plant, newest first.
+
+        Holds snoozed and skipped reminders too, told apart by ``action``.
+        """
         try:
             return await self._request(
                 "GET",

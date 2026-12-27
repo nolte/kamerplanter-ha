@@ -235,6 +235,10 @@ def test_next_watering_compares_times_not_strings() -> None:
         "due_date": "2026-06-12T02:00:00+02:00",
         "plant_key": "p1",
         "task_key": "first",
+        "watering_deferred": False,
+        "watering_original_due_date": None,
+        "watering_rain_mm": None,
+        "watering_rain_day": None,
     }
 
 

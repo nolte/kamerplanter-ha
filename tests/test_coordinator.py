@@ -35,6 +35,10 @@ def test_calc_current_week() -> None:
     started = datetime.now(tz=timezone.utc).isoformat()
     assert _calc_current_week(started) == 1
 
+    # A timestamp without an offset is UTC.
+    naive = (datetime.now(tz=timezone.utc) - timedelta(days=7)).replace(tzinfo=None)
+    assert _calc_current_week(naive.isoformat()) == 2
+
 
 def test_calc_current_week_malformed_falls_back_to_one() -> None:
     """A malformed or empty start timestamp yields week 1 instead of raising."""
@@ -132,7 +136,6 @@ def _plant_api(plants: list[dict], published: list[str] | None) -> MagicMock:
     # Enrichment methods return neutral values so _enrich_plant is a no-op.
     api.async_get_plant_nutrient_plan = AsyncMock(return_value=None)
     api.async_get_plant_phase_history = AsyncMock(return_value=[])
-    api.async_get_growth_phase = AsyncMock(return_value=None)
     api.async_get_care_profile = AsyncMock(return_value=None)
     api.async_get_care_history = AsyncMock(return_value=[])
     api.async_get_plant_current_dosages = AsyncMock(return_value=None)

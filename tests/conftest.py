@@ -87,7 +87,6 @@ def mock_api():
         api.async_get_run_phase_timeline = AsyncMock(return_value=[])
         api.async_get_run_active_channels = AsyncMock(return_value=[])
         api.async_get_runs_by_location = AsyncMock(return_value=[])
-        api.async_get_plant_instances_by_location = AsyncMock(return_value=[])
         api.async_get_tank_latest_fill = AsyncMock(return_value=None)
         api.async_get_tank_sensors = AsyncMock(return_value=[])
         api.async_get_plan_phase_entries = AsyncMock(return_value=[])

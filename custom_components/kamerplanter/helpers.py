@@ -457,8 +457,8 @@ _TASK_ENTITY_KEY_FIELDS: dict[str, str] = {
 }
 
 
-def _parse_due(value: Any) -> datetime | None:
-    """Parse a backend due timestamp into an aware UTC datetime.
+def parse_backend_datetime(value: Any) -> datetime | None:
+    """Parse a backend timestamp into an aware UTC datetime.
 
     Timestamps without an offset (old records) are UTC. Missing or malformed
     values yield ``None``.
@@ -466,10 +466,10 @@ def _parse_due(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        due = datetime.fromisoformat(value)
-        if due.tzinfo is None:
-            return due.replace(tzinfo=timezone.utc)
-        return due.astimezone(timezone.utc)
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
     except (ValueError, OverflowError):
         return None
 
@@ -502,7 +502,7 @@ def normalize_tasks(tasks: Sequence[MutableMapping[str, Any]] | None) -> None:
     """
     today = dt_util.now().date()
     for task in tasks or []:
-        due_utc = _parse_due(task.get("due_date"))
+        due_utc = parse_backend_datetime(task.get("due_date"))
         due_at = dt_util.as_local(due_utc) if due_utc else None
         due_on = _due_day(due_utc) if due_utc else None
         task["_due_at"] = due_at
@@ -541,6 +541,53 @@ def drop_duplicate_care_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any
         if task.get("category") != "care_reminder"
         or best[str(task.get("name") or "")] is task
     ]
+
+
+# ---------------------------------------------------------------------------
+# Watering reminders
+# ---------------------------------------------------------------------------
+
+
+def find_watering_task(
+    tasks: Sequence[Mapping[str, Any]] | None, plant_key: str
+) -> Mapping[str, Any] | None:
+    """Return the open watering reminder of a plant, or ``None``.
+
+    Its due day is the plant's next watering day as the backend decided it.
+    Expects normalized and annotated open tasks. The backend keeps one open
+    reminder per plant; should old data hold more, the latest due date wins, as
+    in the backend's ``find_open_care_task``.
+    """
+    return max(
+        (
+            task
+            for task in tasks or []
+            if task.get("category") == "care_reminder"
+            and task.get("plant_key") == plant_key
+            and task.get("_activity") == "watering"
+            and task["_due_at"]
+        ),
+        key=lambda task: task["_due_at"],
+        default=None,
+    )
+
+
+def watering_deferral_attributes(task: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return why a watering was deferred as flat attributes.
+
+    The keys are always present. The rain values are ``None`` when the soil is
+    moist for a reason other than measured rain.
+    """
+    deferral = (task or {}).get("watering_deferral") or {}
+    original = parse_backend_datetime(deferral.get("original_due_date"))
+    return {
+        "watering_deferred": bool(deferral),
+        "watering_original_due_date": _due_day(original).isoformat()
+        if original
+        else None,
+        "watering_rain_mm": deferral.get("rain_mm"),
+        "watering_rain_day": deferral.get("rain_day"),
+    }
 
 
 # ---------------------------------------------------------------------------
