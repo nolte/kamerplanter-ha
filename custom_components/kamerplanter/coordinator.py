@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -21,6 +23,7 @@ from .api import (
     KamerplanterApiError,
     KamerplanterAuthError,
     KamerplanterConnectionError,
+    KamerplanterTenantAccessError,
 )
 from .const import (
     CONF_POLL_ALERTS,
@@ -29,6 +32,7 @@ from .const import (
     CONF_POLL_PLANTS,
     CONF_POLL_TASKS,
     CONF_POLL_WEATHER,
+    CONF_TENANT_SLUG,
     DEFAULT_POLL_ALERTS,
     DEFAULT_POLL_IPM,
     DEFAULT_POLL_LOCATIONS,
@@ -37,6 +41,7 @@ from .const import (
     DEFAULT_POLL_WEATHER,
     DOMAIN,
     EVENT_IPM_ALERT,
+    ISSUE_TENANT_ACCESS_DENIED,
     TANK_HOLDER_MARKER,
 )
 from .helpers import (
@@ -60,7 +65,8 @@ async def _annotate_tasks(api: KamerplanterApi, tasks: list[dict[str, Any]]) -> 
     their raw backend name so the coordinator update never aborts over naming.
     """
     try:
-        plants = await api.async_get_plants()
+        async with asyncio.timeout(10):
+            plants = await api.async_get_plants()
     except Exception:  # noqa: BLE001
         _LOGGER.debug("Could not load plants for task name resolution")
         plants = []
@@ -73,14 +79,17 @@ async def _fetch_open_tasks(api: KamerplanterApi) -> list[dict[str, Any]]:
     Single entry point for task data, shared by the task and alert coordinators
     so both classify due dates the same way.
     """
-    # The API client bounds each page read itself, so only the annotation runs
-    # under a budget here.
+    # The API client bounds each page read itself, so this needs no budget.
     tasks = await api.async_get_open_tasks()
     normalize_tasks(tasks)
     tasks = drop_duplicate_care_tasks(tasks)
-    async with asyncio.timeout(10):
-        await _annotate_tasks(api, tasks)
+    await _annotate_tasks(api, tasks)
     return tasks
+
+
+def _is_truncated(rows: list[dict[str, Any]]) -> bool:
+    """Whether a list read stopped at the page bound (see ``PagedList``)."""
+    return getattr(rows, "truncated", False)
 
 
 async def _fetch_published_keys(
@@ -188,7 +197,74 @@ def _filter_current_phase_entries(
     return []
 
 
-class KamerplanterPlantCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
+def tenant_access_issue_id(entry_id: str) -> str:
+    """Return the id of the repair issue for a config entry's tenant access."""
+    return f"{ISSUE_TENANT_ACCESS_DENIED}_{entry_id}"
+
+
+class KamerplanterCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
+    """Base for all Kamerplanter coordinators.
+
+    ``data_complete`` is ``False`` while ``data`` may lack elements that exist in
+    the backend. Nothing may be concluded from an element missing then. The
+    coordinators the device cleanup relies on (plants, locations, runs, weather)
+    maintain it.
+    """
+
+    api: KamerplanterApi
+    data_complete: bool = True
+
+    @contextmanager
+    def _backend_errors(self) -> Iterator[None]:
+        """Translate API errors of an update into what Home Assistant expects.
+
+        Every update reads a tenant-scoped list first, so finishing without an
+        error proves tenant access and clears the repair issue.
+        """
+        try:
+            yield
+        except TimeoutError as err:
+            raise UpdateFailed("API request timed out") from err
+        except KamerplanterAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except KamerplanterConnectionError as err:
+            if isinstance(err, KamerplanterTenantAccessError):
+                self._raise_tenant_access_issue()
+            raise UpdateFailed(str(err)) from err
+        ir.async_delete_issue(
+            self.hass, DOMAIN, tenant_access_issue_id(self.config_entry.entry_id)
+        )
+
+    def _raise_tenant_access_issue(self) -> None:
+        """Tell the user that the account cannot act in the configured tenant."""
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            tenant_access_issue_id(self.config_entry.entry_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=ISSUE_TENANT_ACCESS_DENIED,
+            translation_placeholders={
+                "tenant": str(self.config_entry.data.get(CONF_TENANT_SLUG, ""))
+            },
+        )
+
+    async def _async_load_fertilizer_names(self) -> dict[str, str]:
+        """Return fertilizer names by key; empty when they cannot be read."""
+        try:
+            fertilizers = await self.api.async_get_fertilizers()
+        except KamerplanterAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except KamerplanterConnectionError:
+            _LOGGER.debug("Could not pre-load fertilizer names for %s", self.name)
+            return {}
+        return {
+            f.get("key", ""): f.get("product_name", f.get("name", ""))
+            for f in fertilizers
+        }
+
+
+class KamerplanterPlantCoordinator(KamerplanterCoordinator):
     """Coordinator for plant data."""
 
     def __init__(
@@ -208,20 +284,13 @@ class KamerplanterPlantCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
     async def _async_setup(self) -> None:
         """Load static data once (fertilizer names for dosage enrichment)."""
-        try:
-            fertilizers = await self.api.async_get_fertilizers()
-            self._fert_lookup = {
-                f.get("key", ""): f.get("product_name", f.get("name", ""))
-                for f in fertilizers
-            }
-        except KamerplanterConnectionError:
-            self._fert_lookup = {}
-            _LOGGER.debug("Could not pre-load fertilizer names")
+        self._fert_lookup = await self._async_load_fertilizer_names()
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
-        try:
+        with self._backend_errors():
             async with asyncio.timeout(30):
                 plants = await self.api.async_get_plants()
+                self.data_complete = not _is_truncated(plants)
                 published = await _fetch_published_keys(self.api, "plant")
                 active_plants = _filter_published(
                     [p for p in plants if not p.get("removed_on")], published
@@ -234,12 +303,6 @@ class KamerplanterPlantCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 await asyncio.gather(*enrichment_tasks, return_exceptions=True)
 
                 return active_plants
-        except TimeoutError as err:
-            raise UpdateFailed("API request timed out") from err
-        except KamerplanterAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except KamerplanterConnectionError as err:
-            raise UpdateFailed(str(err)) from err
 
     async def _enrich_plant(self, plant: dict[str, Any]) -> None:
         """Enrich a single plant with nutrient plan, dosages, and history."""
@@ -330,7 +393,7 @@ class KamerplanterPlantCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             plant["_watering_last_date"] = None
 
 
-class KamerplanterLocationCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
+class KamerplanterLocationCoordinator(KamerplanterCoordinator):
     """Coordinator for location data enriched with assigned runs/instances."""
 
     def __init__(
@@ -347,28 +410,35 @@ class KamerplanterLocationCoordinator(DataUpdateCoordinator[list[dict[str, Any]]
         )
         self.api = api
         self._fert_lookup: dict[str, str] = {}
-        self._all_tanks: list[dict[str, Any]] = []
+        # ``None`` until the tanks were read, so "not read" is not "no tanks".
+        self._all_tanks: list[dict[str, Any]] | None = None
 
     async def _async_setup(self) -> None:
         """Pre-load fertilizer names and tank list (rarely change)."""
-        try:
-            fertilizers = await self.api.async_get_fertilizers()
-            self._fert_lookup = {
-                f.get("key", ""): f.get("product_name", f.get("name", ""))
-                for f in fertilizers
-            }
-        except KamerplanterConnectionError:
-            self._fert_lookup = {}
+        self._fert_lookup = await self._async_load_fertilizer_names()
 
+        await self._async_load_tanks()
+
+    async def _async_load_tanks(self) -> None:
+        """Read the tank list; a failure leaves it unread for the next update."""
         try:
             self._all_tanks = await self.api.async_get_tanks()
+        except KamerplanterAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
         except KamerplanterConnectionError:
-            self._all_tanks = []
+            _LOGGER.debug("Could not load the tank list")
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
-        try:
+        with self._backend_errors():
             async with asyncio.timeout(30):
                 locations = await self.api.async_get_all_locations()
+                if self._all_tanks is None:
+                    await self._async_load_tanks()
+                self.data_complete = not (
+                    _is_truncated(locations)
+                    or self._all_tanks is None
+                    or _is_truncated(self._all_tanks)
+                )
                 published_loc = await _fetch_published_keys(self.api, "location")
                 published_tank = await _fetch_published_keys(self.api, "tank")
                 locations = _filter_published(
@@ -376,6 +446,13 @@ class KamerplanterLocationCoordinator(DataUpdateCoordinator[list[dict[str, Any]]
                     published_loc,
                     key=lambda loc: loc.get("key") or loc.get("_key", ""),
                 )
+
+                all_plants: list[dict[str, Any]] = []
+                if locations:
+                    try:
+                        all_plants = await self.api.async_get_plants()
+                    except KamerplanterConnectionError:
+                        _LOGGER.debug("Could not load plants for the locations")
 
                 for loc in locations:
                     loc_key = loc.get("key") or loc.get("_key", "")
@@ -401,7 +478,7 @@ class KamerplanterLocationCoordinator(DataUpdateCoordinator[list[dict[str, Any]]
                     try:
                         slot_plants = (
                             await self.api.async_get_plant_instances_by_location(
-                                loc_key
+                                loc_key, all_plants
                             )
                         )
                     except Exception:  # noqa: BLE001
@@ -471,7 +548,9 @@ class KamerplanterLocationCoordinator(DataUpdateCoordinator[list[dict[str, Any]]
                 # and the device cleanup still find them without a dedicated
                 # coordinator. The opt-in semantics stay at the single
                 # ``_filter_published`` chokepoint.
-                published_tanks = _filter_published(self._all_tanks, published_tank)
+                published_tanks = _filter_published(
+                    self._all_tanks or [], published_tank
+                )
 
                 # Enrich every published tank once (fill status + HA sensor map),
                 # regardless of its location's publish state.
@@ -517,15 +596,9 @@ class KamerplanterLocationCoordinator(DataUpdateCoordinator[list[dict[str, Any]]
                     locations.append({TANK_HOLDER_MARKER: True, "_tanks": orphan_tanks})
 
                 return locations
-        except TimeoutError as err:
-            raise UpdateFailed("API request timed out") from err
-        except KamerplanterAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except KamerplanterConnectionError as err:
-            raise UpdateFailed(str(err)) from err
 
 
-class KamerplanterAlertCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
+class KamerplanterAlertCoordinator(KamerplanterCoordinator):
     """Coordinator for alerts: open tasks due before today, oldest first.
 
     Derived from the open tasks instead of ``GET /tasks/overdue``, which omits
@@ -547,21 +620,15 @@ class KamerplanterAlertCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         self.api = api
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
-        try:
+        with self._backend_errors():
             tasks = await _fetch_open_tasks(self.api)
             return sorted(
                 (task for task in tasks if (task["_days_overdue"] or 0) > 0),
                 key=lambda task: task["_due_at"],
             )
-        except TimeoutError as err:
-            raise UpdateFailed("API request timed out") from err
-        except KamerplanterAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except KamerplanterConnectionError as err:
-            raise UpdateFailed(str(err)) from err
 
 
-class KamerplanterRunCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
+class KamerplanterRunCoordinator(KamerplanterCoordinator):
     """Coordinator for planting run data."""
 
     def __init__(
@@ -581,20 +648,13 @@ class KamerplanterRunCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
     async def _async_setup(self) -> None:
         """Load static data once (fertilizer names)."""
-        try:
-            fertilizers = await self.api.async_get_fertilizers()
-            self._fert_lookup = {
-                f.get("key", ""): f.get("product_name", f.get("name", ""))
-                for f in fertilizers
-            }
-        except KamerplanterConnectionError:
-            self._fert_lookup = {}
-            _LOGGER.debug("Could not pre-load fertilizer names for runs")
+        self._fert_lookup = await self._async_load_fertilizer_names()
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
-        try:
+        with self._backend_errors():
             async with asyncio.timeout(30):
                 runs = await self.api.async_get_planting_runs()
+                self.data_complete = not _is_truncated(runs)
 
                 # Enrich each run in parallel. Isolating enrichment per run
                 # (return_exceptions=True) keeps a single run's failure from
@@ -606,12 +666,6 @@ class KamerplanterRunCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 )
 
                 return runs
-        except TimeoutError as err:
-            raise UpdateFailed("API request timed out") from err
-        except KamerplanterAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except KamerplanterConnectionError as err:
-            raise UpdateFailed(str(err)) from err
 
     async def _enrich_run(self, run: dict[str, Any]) -> None:
         """Enrich a single planting run with plan, timeline, channels, schedule."""
@@ -666,7 +720,7 @@ class KamerplanterRunCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             run["_watering_schedule"] = None
 
 
-class KamerplanterTaskCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
+class KamerplanterTaskCoordinator(KamerplanterCoordinator):
     """Coordinator for open tasks (pending and in progress)."""
 
     def __init__(
@@ -684,14 +738,8 @@ class KamerplanterTaskCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         self.api = api
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
-        try:
+        with self._backend_errors():
             return await _fetch_open_tasks(self.api)
-        except TimeoutError as err:
-            raise UpdateFailed("API request timed out") from err
-        except KamerplanterAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except KamerplanterConnectionError as err:
-            raise UpdateFailed(str(err)) from err
 
 
 def _days_until(date_iso: str | None) -> int | None:
@@ -717,7 +765,7 @@ def _days_since(date_iso: str | None) -> int | None:
     return None if days is None else -days
 
 
-class KamerplanterIpmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
+class KamerplanterIpmCoordinator(KamerplanterCoordinator):
     """Coordinator for IPM data (pest pressure, Karenz, harvest safety) per plant.
 
     The backend exposes IPM only through granular, plant-scoped endpoints, so we
@@ -744,7 +792,7 @@ class KamerplanterIpmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         self._prev_pressure: dict[str, str] = {}
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
-        try:
+        with self._backend_errors():
             async with asyncio.timeout(30):
                 plants = await self.api.async_get_plants()
                 published = await _fetch_published_keys(self.api, "plant")
@@ -759,12 +807,6 @@ class KamerplanterIpmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 result = [r for r in records if isinstance(r, dict)]
                 self._fire_alerts(result)
                 return result
-        except TimeoutError as err:
-            raise UpdateFailed("API request timed out") from err
-        except KamerplanterAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except KamerplanterConnectionError as err:
-            raise UpdateFailed(str(err)) from err
 
     async def _build_ipm_record(self, plant: dict[str, Any]) -> dict[str, Any]:
         """Aggregate the per-plant IPM endpoints into a single record."""
@@ -780,32 +822,37 @@ class KamerplanterIpmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             self.api.async_get_harvest_safety(key),
             return_exceptions=True,
         )
-        if isinstance(inspections, BaseException) or not inspections:
-            inspections = []
-        if isinstance(karenz, BaseException) or not karenz:
+        # ``None`` = the read failed. It stays distinct from an empty answer all
+        # the way to the entities: a failed read must not look like "safe".
+        if isinstance(inspections, BaseException):
+            inspections = None
+        if isinstance(karenz, BaseException) or karenz is None:
             karenz = []
-        if isinstance(harvest, BaseException):
-            harvest = None
+        if isinstance(harvest, BaseException) or harvest is None:
+            harvest = {}
 
-        latest = max(
-            inspections,
-            key=lambda i: i.get("inspected_at", ""),
-            default=None,
+        latest: dict[str, Any] = max(
+            inspections or [],
+            key=lambda i: i.get("inspected_at") or "",
+            default={},
         )
+        known = inspections is not None
 
         record: dict[str, Any] = {
             "key": key,
             "plant_name": plant_display_name(plant),
-            "pressure_level": (latest or {}).get("pressure_level", "none"),
-            "detected_pest_keys": (latest or {}).get("detected_pest_keys", []),
-            "last_inspection_at": (latest or {}).get("inspected_at"),
-            "last_inspection_days": _days_since((latest or {}).get("inspected_at")),
+            "pressure_level": latest.get("pressure_level", "none") if known else None,
+            "detected_pest_keys": latest.get("detected_pest_keys", [])
+            if known
+            else None,
+            "last_inspection_at": latest.get("inspected_at"),
+            "last_inspection_days": _days_since(latest.get("inspected_at")),
             "karenz_remaining_days": None,
             "karenz_safe_date": None,
             "treatment_name": None,
             "active_ingredient": None,
-            "can_harvest": True,
-            "blocking_treatments": [],
+            "can_harvest": harvest.get("can_harvest"),
+            "blocking_treatments": harvest.get("blocking_treatments"),
         }
 
         # The backend returns a list of Karenz periods; the one with the latest
@@ -820,20 +867,23 @@ class KamerplanterIpmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             record["treatment_name"] = binding.get("treatment_name")
             record["active_ingredient"] = binding.get("active_ingredient")
 
-        if harvest is not None:
-            record["can_harvest"] = harvest.get("can_harvest", True)
-            record["blocking_treatments"] = harvest.get("blocking_treatments", [])
-
         return record
 
     def _fire_alerts(self, records: list[dict[str, Any]]) -> None:
-        """Fire EVENT_IPM_ALERT when a plant transitions into high/critical."""
+        """Fire EVENT_IPM_ALERT when a plant transitions into high/critical.
+
+        An unknown level neither fires nor counts as a transition: the last known
+        level is kept, so a failed read cannot trigger a repeated alert.
+        """
         current: dict[str, str] = {}
         for record in records:
             key = record["key"]
-            level = record.get("pressure_level", "none")
-            current[key] = level
+            level = record["pressure_level"]
             was = self._prev_pressure.get(key, "none")
+            if level is None:
+                current[key] = was
+                continue
+            current[key] = level
             if level in IPM_ALERT_LEVELS and was not in IPM_ALERT_LEVELS:
                 self.hass.bus.async_fire(
                     EVENT_IPM_ALERT,
@@ -847,7 +897,7 @@ class KamerplanterIpmCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         self._prev_pressure = current
 
 
-class KamerplanterWeatherCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
+class KamerplanterWeatherCoordinator(KamerplanterCoordinator):
     """Coordinator for the per-site weather forecast + proactive frost warning.
 
     Reads ``GET /sites/{site_key}/weather-forecast`` once per site (issue #53).
@@ -877,20 +927,15 @@ class KamerplanterWeatherCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]
         self.api = api
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
-        try:
+        with self._backend_errors():
             async with asyncio.timeout(30):
                 sites = await self.api.async_get_sites()
+                self.data_complete = not _is_truncated(sites)
                 records = await asyncio.gather(
                     *(self._build_site_record(site) for site in sites),
                     return_exceptions=True,
                 )
                 return [r for r in records if isinstance(r, dict)]
-        except TimeoutError as err:
-            raise UpdateFailed("API request timed out") from err
-        except KamerplanterAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except KamerplanterConnectionError as err:
-            raise UpdateFailed(str(err)) from err
 
     async def _build_site_record(self, site: dict[str, Any]) -> dict[str, Any]:
         """Read one site's forecast into a flat frost-summary record.

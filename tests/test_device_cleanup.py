@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -14,8 +15,9 @@ from custom_components.kamerplanter import (
 from custom_components.kamerplanter.const import DOMAIN
 
 
-def _coord(data, success: bool = True) -> MagicMock:
+def _coord(data, success: bool = True, complete: bool = True) -> MagicMock:
     coord = MagicMock()
+    coord.data_complete = complete
     coord.last_update_success = success
     coord.data = data
     return coord
@@ -106,6 +108,30 @@ async def test_cleanup_skips_on_failed_update(hass) -> None:
 
     # plant-2 would be orphaned, but the failed update must prevent removal.
     assert dev_reg.async_get(dev.id) is not None
+
+
+@pytest.mark.parametrize("source", ["plants", "locations", "runs", "weather"])
+async def test_cleanup_skips_on_incomplete_list(hass, source: str) -> None:
+    """One truncated source list aborts the whole pass."""
+    entry = MockConfigEntry(domain=DOMAIN, data={})
+    entry.add_to_hass(hass)
+    dev_reg = dr.async_get(hass)
+    devices = [
+        _mk_device(dev_reg, entry, suffix)
+        for suffix in ("plant_p", "location_l", "tank_t", "run_r", "site_s")
+    ]
+    names = ("plants", "locations", "runs", "weather")
+
+    _runtime(
+        entry, **{n: _coord([{"key": "other"}], complete=n != source) for n in names}
+    )
+    _async_cleanup_orphaned_devices(hass, entry)
+    assert all(dev_reg.async_get(d.id) for d in devices)
+
+    # The same data, complete: now the devices are really orphaned.
+    _runtime(entry, **{n: _coord([{"key": "other"}]) for n in names})
+    _async_cleanup_orphaned_devices(hass, entry)
+    assert not any(dev_reg.async_get(d.id) for d in devices)
 
 
 async def test_cleanup_keeps_completed_run_out(hass) -> None:

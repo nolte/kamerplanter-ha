@@ -46,6 +46,14 @@ def test_config_unknown_error_present() -> None:
     assert "unknown" in _load("strings.json")["config"]["error"]
 
 
+def test_forbidden_texts_are_translated() -> None:
+    """The 403 texts exist and the repair issue names the tenant."""
+    for name in ("strings.json", "translations/en.json", "translations/de.json"):
+        texts = _load(name)
+        assert "access_denied" in texts["config"]["error"]
+        assert "{tenant}" in texts["issues"]["tenant_access_denied"]["description"]
+
+
 def test_service_field_translations_complete() -> None:
     """fill_tank / water_channel expose all their service fields for translation."""
     services = _load("strings.json")["services"]

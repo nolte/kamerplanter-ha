@@ -42,6 +42,7 @@
     "error": {
       "cannot_connect": "Kamerplanter nicht erreichbar",
       "invalid_auth": "Ungueltiger oder fehlender API-Key",
+      "access_denied": "Kamerplanter verweigert den Zugriff (HTTP 403). Pruefe, ob der Mandant aktiv ist und das Konto dort aktives Mitglied ist.",
       "no_tenants": "Keine Mandanten fuer dieses Konto gefunden",
       "unknown": "Unerwarteter Fehler"
     },
@@ -380,6 +381,10 @@
     "lovelace_yaml_mode": {
       "title": "Kamerplanter-Cards muessen manuell registriert werden",
       "description": "Home Assistant betreibt Lovelace im YAML-Resource-Modus, daher kann die Kamerplanter-Integration ihre Custom Cards nicht automatisch registrieren. Fuege die folgenden Eintraege zur Liste `lovelace: resources:` in deiner `configuration.yaml` hinzu und starte Home Assistant neu:\n\n```yaml\n{resources}\n```"
+    },
+    "tenant_access_denied": {
+      "title": "Kein Zugriff auf den Kamerplanter-Mandanten",
+      "description": "Kamerplanter akzeptiert den API-Key, verweigert aber den Zugriff auf den Mandanten `{tenant}`. Ein neuer API-Key fuer dasselbe Konto hilft nicht.\n\nPruefe in Kamerplanter, ob:\n- der Mandant existiert und aktiv ist,\n- das Konto aktives Mitglied des Mandanten ist,\n- der API-Key nicht auf einen anderen Mandanten beschraenkt ist.\n\nDiese Meldung verschwindet, sobald der Zugriff wieder funktioniert."
     }
   }
 }

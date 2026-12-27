@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.core import State
 from pytest_homeassistant_custom_component.common import async_capture_events
 
 from custom_components.kamerplanter.api import (
@@ -13,12 +14,21 @@ from custom_components.kamerplanter.api import (
     KamerplanterAuthError,
     KamerplanterConnectionError,
 )
+from custom_components.kamerplanter.binary_sensor import (
+    PlantHarvestSafeSensor,
+    PlantPestAlertSensor,
+)
 from custom_components.kamerplanter.const import EVENT_IPM_ALERT
 from custom_components.kamerplanter.coordinator import (
     KamerplanterIpmCoordinator,
     _days_since,
     _days_until,
 )
+from custom_components.kamerplanter.sensor import PlantPestPressureSensor
+
+
+# The backend's answer for a plant without a blocking treatment.
+SAFE = {"can_harvest": True, "blocking_treatments": []}
 
 
 def _mock_entry() -> MagicMock:
@@ -31,17 +41,21 @@ def _mock_entry() -> MagicMock:
 def _ipm_api(
     *,
     plants: list[dict] | None = None,
-    inspections: list[dict] | None = None,
-    karenz: dict | None = None,
-    harvest: dict | None = None,
+    inspections: list[dict] | None = (),
+    karenz: list[dict] | None = (),
+    harvest: dict | None = SAFE,
 ) -> MagicMock:
+    """Mock API. The defaults are the backend's "nothing recorded" answers.
+
+    ``None`` stands for a failed read, as in ``KamerplanterApi``.
+    """
     api = MagicMock(spec=KamerplanterApi)
     api.async_get_plants = AsyncMock(
         return_value=plants
         if plants is not None
         else [{"key": "plant-1", "plant_name": "Tomato"}]
     )
-    api.async_get_pest_inspections = AsyncMock(return_value=inspections or [])
+    api.async_get_pest_inspections = AsyncMock(return_value=inspections)
     api.async_get_karenz = AsyncMock(return_value=karenz)
     api.async_get_harvest_safety = AsyncMock(return_value=harvest)
     # Default: no HA-publish feature -> no filtering.
@@ -118,8 +132,8 @@ async def test_ipm_coordinator_picks_longest_binding_karenz(hass) -> None:
 
 
 async def test_ipm_coordinator_defaults_without_data(hass) -> None:
-    """No inspections/Karenz yields safe defaults and never crashes."""
-    api = _ipm_api(inspections=[], karenz=None, harvest=None)
+    """The backend answering "nothing recorded" yields the safe values."""
+    api = _ipm_api(inspections=[], karenz=[], harvest=SAFE)
 
     coord = KamerplanterIpmCoordinator(hass, _mock_entry(), api)
     result = await coord._async_update_data()
@@ -130,6 +144,109 @@ async def test_ipm_coordinator_defaults_without_data(hass) -> None:
     assert rec["karenz_remaining_days"] is None
     assert rec["can_harvest"] is True
     assert rec["last_inspection_days"] is None
+    assert rec["detected_pest_keys"] == []
+
+
+@pytest.mark.parametrize("raised", [False, True])
+async def test_ipm_coordinator_failed_reads_are_unknown(hass, raised: bool) -> None:
+    """A failed read is never reported as safe, whether it answers None or raises."""
+    api = _ipm_api(inspections=None, karenz=None, harvest=None)
+    if raised:
+        error = KamerplanterConnectionError("down")
+        api.async_get_pest_inspections.side_effect = error
+        api.async_get_karenz.side_effect = error
+        api.async_get_harvest_safety.side_effect = error
+
+    coord = KamerplanterIpmCoordinator(hass, _mock_entry(), api)
+    [rec] = await coord._async_update_data()
+
+    assert rec["pressure_level"] is None
+    assert rec["detected_pest_keys"] is None
+    assert rec["can_harvest"] is None
+    assert rec["blocking_treatments"] is None
+    assert rec["karenz_remaining_days"] is None
+
+
+async def test_ipm_coordinator_failures_are_independent(hass) -> None:
+    """One failed read leaves the values of the others intact."""
+    api = _ipm_api(
+        inspections=[{"inspected_at": None}, {"inspected_at": "2026-06-20"}],
+        harvest=None,
+    )
+    api.async_get_pest_inspections.return_value[1]["pressure_level"] = "low"
+
+    [rec] = await KamerplanterIpmCoordinator(
+        hass, _mock_entry(), api
+    )._async_update_data()
+
+    assert rec["pressure_level"] == "low"
+    assert rec["can_harvest"] is None
+
+
+@pytest.mark.parametrize(
+    ("harvest", "inspections", "expected"),
+    [
+        (SAFE, [], (True, False, "none")),
+        ({"can_harvest": False}, [{"pressure_level": "high"}], (False, True, "high")),
+        (None, None, (None, None, None)),
+        # A level this version does not know is not "none".
+        (SAFE, [{"pressure_level": "extreme"}], (True, False, None)),
+    ],
+)
+async def test_ipm_entities(hass, harvest, inspections, expected) -> None:
+    """Entities show unknown for a failed read, over a restored "safe" state."""
+    api = _ipm_api(inspections=inspections, harvest=harvest)
+    coord = KamerplanterIpmCoordinator(hass, _mock_entry(), api)
+    coord.data = await coord._async_update_data()
+
+    entities = [
+        cls(coord, _mock_entry(), "plant-1", MagicMock())
+        for cls in (
+            PlantHarvestSafeSensor,
+            PlantPestAlertSensor,
+            PlantPestPressureSensor,
+        )
+    ]
+    for entity in entities:
+        entity.async_write_ha_state = MagicMock()
+        entity.async_get_last_state = AsyncMock(return_value=State("x.y", "on"))
+        await entity.async_added_to_hass()
+        # No intermediate state: a restored "safe" is never written.
+        assert entity.async_write_ha_state.call_count == 1
+
+    harvest_safe, pest_alert, pressure = entities
+    assert (harvest_safe.is_on, pest_alert.is_on, pressure.native_value) == expected
+
+
+@pytest.mark.parametrize("cls", [PlantHarvestSafeSensor, PlantPestAlertSensor])
+async def test_ipm_binary_sensor_without_record_is_unknown(hass, cls) -> None:
+    """A plant without a record is unknown, not "no pests" or a restored state."""
+    coord = MagicMock(data=[])
+    entity = cls(coord, _mock_entry(), "plant-1", MagicMock())
+    entity.async_write_ha_state = MagicMock()
+    entity.async_get_last_state = AsyncMock(return_value=State("x.y", "on"))
+
+    await entity.async_added_to_hass()
+
+    assert entity.is_on is None
+
+
+async def test_ipm_unknown_pressure_neither_fires_nor_clears(hass) -> None:
+    """high -> unknown -> high is one alert; unknown -> high after low is a new one."""
+    api = _ipm_api()
+    coord = KamerplanterIpmCoordinator(hass, _mock_entry(), api)
+    events = async_capture_events(hass, EVENT_IPM_ALERT)
+
+    counts = []
+    for level in (None, "high", None, "high", "low", None, "high"):
+        api.async_get_pest_inspections.return_value = (
+            None if level is None else [{"pressure_level": level}]
+        )
+        await coord._async_update_data()
+        await hass.async_block_till_done()
+        counts.append(len(events))
+
+    assert counts == [0, 1, 1, 1, 1, 1, 2]
 
 
 async def test_ipm_coordinator_respects_ha_publish_filter(hass) -> None:

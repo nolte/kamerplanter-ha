@@ -33,11 +33,11 @@ _LOGGER = logging.getLogger(__name__)
 
 # Backend page-size maximum for list routes, and an upper bound on pages read
 # so a backend that ignores ``offset`` cannot keep the loop running.
-_TASK_PAGE_SIZE = 200
-_TASK_MAX_PAGES = 10
-# Budget per page read. The task coordinator sets no budget around the whole
-# paged read, so each page is bounded on its own.
-_TASK_PAGE_TIMEOUT = ClientTimeout(total=10)
+_LIST_PAGE_SIZE = 200
+_LIST_MAX_PAGES = 10
+# Budget per page read. Not every caller sets a budget around the whole paged
+# read, so each page is bounded on its own.
+_LIST_PAGE_TIMEOUT = ClientTimeout(total=10)
 
 # Statuses that count as open work. ``GET /tasks`` accepts one status per call,
 # so each is read on its own. ``pending`` comes first: a task started between
@@ -47,6 +47,20 @@ _OPEN_TASK_STATUSES: tuple[str, ...] = ("pending", "in_progress")
 # The backend rejects completing a photo task with the generic
 # ``VALIDATION_ERROR`` code, so only the message tells the case apart.
 _PHOTO_REQUIRED_MESSAGE = "requires at least one photo"
+
+# The backend answers every 403 with the code ``FORBIDDEN``. Only the message
+# tells "no access to this tenant at all" apart from a role a single route needs.
+_TENANT_DENIED_MESSAGE = "access to the requested tenant"
+
+
+class PagedList(list[dict[str, Any]]):
+    """The rows of a paged list route.
+
+    ``truncated`` is set when reading stopped at the page bound, so rows may be
+    missing. The absence of a row from a truncated list proves nothing.
+    """
+
+    truncated: bool = False
 
 
 def _without_suggestions(tasks: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -64,7 +78,7 @@ class KamerplanterApiError(Exception):
 
 
 class KamerplanterAuthError(KamerplanterApiError):
-    """Authentication error."""
+    """The backend rejected the credentials (HTTP 401)."""
 
 
 class KamerplanterConnectionError(KamerplanterApiError):
@@ -77,6 +91,23 @@ class KamerplanterNotFoundError(KamerplanterConnectionError):
     Subclasses ``KamerplanterConnectionError`` so existing ``except`` blocks
     keep treating a 404 as a (recoverable) connection-class error, while
     callers that care about the distinction can catch it specifically.
+    """
+
+
+class KamerplanterPermissionError(KamerplanterConnectionError):
+    """The credentials are valid, but the backend refuses the request (HTTP 403).
+
+    Not an authentication error: entering a new API key does not grant a role
+    or a tenant membership. Subclasses ``KamerplanterConnectionError`` for the
+    same reason as ``KamerplanterNotFoundError``.
+    """
+
+
+class KamerplanterTenantAccessError(KamerplanterPermissionError):
+    """The account cannot act in the configured tenant at all.
+
+    The backend gives this one answer for an unknown tenant, a deactivated one,
+    a missing or inactive membership and an API key restricted to another tenant.
     """
 
 
@@ -99,19 +130,6 @@ async def _error_message(resp: ClientResponse) -> str:
     except ValueError:
         return ""
     return str(body.get("message") or "") if isinstance(body, dict) else ""
-
-
-def _require_task_list(payload: Any) -> list[dict[str, Any]]:
-    """Return ``payload`` if it is a list, else raise a connection error.
-
-    ``_request`` answers ``None`` for an unfollowed redirect or a non-JSON
-    body; reporting "no tasks" for that would be a wrong answer.
-    """
-    if not isinstance(payload, list):
-        raise KamerplanterConnectionError(
-            "Unexpected response for a task list from Kamerplanter"
-        )
-    return payload
 
 
 @dataclass
@@ -173,7 +191,16 @@ class KamerplanterApi:
                 if resp.status == 401:
                     raise KamerplanterAuthError("API key invalid or revoked")
                 if resp.status == 403:
-                    raise KamerplanterAuthError("Insufficient permissions")
+                    message = await _error_message(resp)
+                    if _TENANT_DENIED_MESSAGE in message:
+                        raise KamerplanterTenantAccessError(
+                            f"No access to Kamerplanter tenant '{self.tenant_slug}': "
+                            "it does not exist, is deactivated, or the account is "
+                            "not an active member"
+                        )
+                    raise KamerplanterPermissionError(
+                        f"Kamerplanter refused access (HTTP 403) at {url}: {message}"
+                    )
                 if resp.status == 404:
                     raise KamerplanterNotFoundError(f"Not found: {url}")
                 if resp.status == 422:
@@ -203,6 +230,57 @@ class KamerplanterApi:
             raise KamerplanterConnectionError(
                 f"Cannot connect to Kamerplanter at {self.base_url}"
             ) from err
+        except TimeoutError as err:
+            raise KamerplanterConnectionError(
+                f"Request to Kamerplanter at {url} timed out"
+            ) from err
+
+    async def _async_read_pages(
+        self,
+        collection: str,
+        params: dict[str, Any] | None = None,
+        *,
+        label: str | None = None,
+    ) -> PagedList:
+        """Read every page of a tenant-scoped list route.
+
+        The backend answers a bare array without a total, so a page shorter than
+        the requested size marks the end. Rows can shift between two page reads;
+        a row seen twice appears once, with the content of the later read.
+        """
+        rows: list[dict[str, Any]] = []
+        truncated = False
+        for page_index in range(_LIST_MAX_PAGES):
+            page = await self._request(
+                "GET",
+                f"{self._tenant_prefix}/{collection}",
+                params={
+                    **(params or {}),
+                    "limit": _LIST_PAGE_SIZE,
+                    "offset": page_index * _LIST_PAGE_SIZE,
+                },
+                timeout=_LIST_PAGE_TIMEOUT,
+            )
+            # ``_request`` answers ``None`` for an unfollowed redirect or a
+            # non-JSON body; reporting "no rows" for that would be wrong.
+            if not isinstance(page, list):
+                raise KamerplanterConnectionError(
+                    f"Unexpected response for the {collection} list from Kamerplanter"
+                )
+            rows.extend(page)
+            if len(page) < _LIST_PAGE_SIZE:
+                break
+        else:
+            truncated = True
+            _LOGGER.warning(
+                "Kamerplanter returned at least %d %s; the list is truncated",
+                _LIST_MAX_PAGES * _LIST_PAGE_SIZE,
+                label or collection,
+            )
+        unique = {row.get("key") or row.get("_key") or id(row): row for row in rows}
+        result = PagedList(unique.values())
+        result.truncated = truncated
+        return result
 
     async def async_get_health(self) -> dict[str, Any]:
         """Check backend health and retrieve version info."""
@@ -216,9 +294,17 @@ class KamerplanterApi:
         """Fetch tenants for the authenticated user."""
         return await self._request("GET", f"{self.api_path}/v1/tenants")
 
-    async def async_get_plants(self) -> list[dict[str, Any]]:
-        """Fetch all plant instances."""
-        return await self._request("GET", f"{self._tenant_prefix}/plant-instances")
+    async def async_check_tenant_access(self) -> None:
+        """Raise ``KamerplanterTenantAccessError`` if the tenant is off limits.
+
+        ``/users/me`` accepts any valid key, so it does not prove access to the
+        configured tenant.
+        """
+        await self._request("GET", f"{self._tenant_prefix}/sites", params={"limit": 1})
+
+    async def async_get_plants(self) -> PagedList:
+        """Fetch all plant instances, including removed ones."""
+        return await self._async_read_pages("plant-instances")
 
     async def async_get_plant_phase_history(
         self, plant_key: str
@@ -228,9 +314,9 @@ class KamerplanterApi:
             "GET", f"{self.api_path}/v1/plant-instances/{plant_key}/phases/history"
         )
 
-    async def async_get_sites(self) -> list[dict[str, Any]]:
+    async def async_get_sites(self) -> PagedList:
         """Fetch all sites (top-level locations)."""
-        return await self._request("GET", f"{self._tenant_prefix}/sites")
+        return await self._async_read_pages("sites")
 
     async def async_get_locations(self, site_key: str) -> list[dict[str, Any]]:
         """Fetch locations for a site."""
@@ -255,10 +341,14 @@ class KamerplanterApi:
             "GET", f"{self._tenant_prefix}/sites/{site_key}/weather-forecast"
         )
 
-    async def async_get_all_locations(self) -> list[dict[str, Any]]:
-        """Fetch all locations across all sites (including nested children)."""
+    async def async_get_all_locations(self) -> PagedList:
+        """Fetch all locations across all sites (including nested children).
+
+        Truncated when the underlying site list is.
+        """
         sites = await self.async_get_sites()
-        all_locations: list[dict[str, Any]] = []
+        all_locations = PagedList()
+        all_locations.truncated = sites.truncated
         for site in sites:
             site_key = site.get("key") or site.get("_key", "")
             if not site_key:
@@ -418,71 +508,43 @@ class KamerplanterApi:
         except KamerplanterApiError:
             return []
 
-    async def async_get_fertilizers(self) -> list[dict[str, Any]]:
+    async def async_get_fertilizers(self) -> PagedList:
         """Fetch all fertilizers (for name lookup)."""
-        return await self._request(
-            "GET", f"{self._tenant_prefix}/fertilizers", params={"limit": 200}
-        )
+        return await self._async_read_pages("fertilizers")
 
-    async def async_get_planting_runs(self) -> list[dict[str, Any]]:
-        """Fetch all planting runs."""
-        return await self._request("GET", f"{self._tenant_prefix}/planting-runs")
+    async def async_get_planting_runs(self) -> PagedList:
+        """Fetch all planting runs, including finished ones."""
+        return await self._async_read_pages("planting-runs")
 
     async def async_get_open_tasks(self) -> list[dict[str, Any]]:
         """Fetch all open tasks: pending ones and those already started."""
+        # The suggestions are filtered after paging: they count towards a page.
         tasks: list[dict[str, Any]] = []
         for status in _OPEN_TASK_STATUSES:
-            tasks.extend(await self._async_read_tasks(status))
-        # The collection can change between two reads; a task that shifted
-        # onto the next page or was started meanwhile must not appear twice.
-        # The later read wins, so it carries the newer status.
+            tasks.extend(
+                await self._async_read_pages(
+                    "tasks", {"status": status}, label=f"{status} tasks"
+                )
+            )
+        # A task started between the two reads must not appear twice. The later
+        # read wins, so it carries the newer status.
         unique = {task.get("key", id(task)): task for task in tasks}
         return _without_suggestions(list(unique.values()))
 
-    async def _async_read_tasks(self, status: str) -> list[dict[str, Any]]:
-        """Read every page of the tasks in one ``status``."""
-        # Page through the whole collection before filtering: the backend
-        # caps a page (default 50), so suggestions would otherwise take the
-        # places of real tasks in the single page read.
-        tasks: list[dict[str, Any]] = []
-        for page_index in range(_TASK_MAX_PAGES):
-            page = await self._request(
-                "GET",
-                f"{self._tenant_prefix}/tasks",
-                params={
-                    "status": status,
-                    "limit": _TASK_PAGE_SIZE,
-                    "offset": page_index * _TASK_PAGE_SIZE,
-                },
-                timeout=_TASK_PAGE_TIMEOUT,
-            )
-            page = _require_task_list(page)
-            tasks.extend(page)
-            if len(page) < _TASK_PAGE_SIZE:
-                break
-        else:
-            _LOGGER.warning(
-                "Kamerplanter returned more than %d %s tasks; "
-                "the task list is truncated",
-                _TASK_MAX_PAGES * _TASK_PAGE_SIZE,
-                status,
-            )
-        return tasks
-
-    async def async_get_runs_by_location(
-        self, location_key: str
-    ) -> list[dict[str, Any]]:
+    async def async_get_runs_by_location(self, location_key: str) -> PagedList:
         """Fetch planting runs assigned to a location."""
-        return await self._request(
-            "GET",
-            f"{self._tenant_prefix}/planting-runs",
-            params={"location_key": location_key},
+        return await self._async_read_pages(
+            "planting-runs", {"location_key": location_key}
         )
 
     async def async_get_plant_instances_by_location(
-        self, location_key: str
+        self, location_key: str, all_plants: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
-        """Fetch plant instances at slots belonging to a location."""
+        """Select from ``all_plants`` the active ones at a location's slots.
+
+        The caller reads the plants once for all locations instead of paging
+        through the whole collection again for each one.
+        """
         try:
             slots = await self._request(
                 "GET",
@@ -490,7 +552,6 @@ class KamerplanterApi:
                 params={"location_key": location_key},
             )
             plants: list[dict[str, Any]] = []
-            all_plants = await self.async_get_plants()
             slot_keys = {s.get("key") or s.get("_key", "") for s in slots}
             for p in all_plants:
                 if p.get("slot_key") in slot_keys and not p.get("removed_on"):
@@ -548,9 +609,9 @@ class KamerplanterApi:
             json={},
         )
 
-    async def async_get_tanks(self) -> list[dict[str, Any]]:
+    async def async_get_tanks(self) -> PagedList:
         """Fetch all tanks."""
-        return await self._request("GET", f"{self._tenant_prefix}/tanks")
+        return await self._async_read_pages("tanks")
 
     async def async_fill_tank(
         self, tank_key: str, payload: dict[str, Any]
@@ -678,47 +739,52 @@ class KamerplanterApi:
 
     # --- IPM / Integrated Pest Management (REQ-010) ---
 
-    async def async_get_pest_inspections(self, plant_key: str) -> list[dict[str, Any]]:
-        """Fetch pest/disease inspections recorded for a plant instance.
+    async def _async_read_ipm(
+        self, plant_key: str, resource: str, expected: type
+    ) -> Any | None:
+        """Read one IPM resource of a plant; ``None`` means the read failed.
 
-        Each item carries ``pressure_level`` (none/low/medium/high),
-        ``inspected_at``, ``detected_pest_keys`` and ``symptoms_observed``.
+        The backend answers "nothing recorded" with HTTP 200 and an empty
+        result. A 404 means it does not know the plant, which says nothing about
+        its safety, so it counts as failed like any other error.
         """
         try:
-            return await self._request(
-                "GET",
-                f"{self._tenant_prefix}/ipm/plants/{plant_key}/inspections",
+            payload = await self._request(
+                "GET", f"{self._tenant_prefix}/ipm/plants/{plant_key}/{resource}"
             )
-        except KamerplanterApiError:
-            return []
+        except KamerplanterApiError as err:
+            _LOGGER.debug("Could not read IPM %s for %s: %s", resource, plant_key, err)
+            return None
+        return payload if isinstance(payload, expected) else None
 
-    async def async_get_karenz(self, plant_key: str) -> list[dict[str, Any]]:
+    async def async_get_pest_inspections(
+        self, plant_key: str
+    ) -> list[dict[str, Any]] | None:
+        """Fetch pest/disease inspections recorded for a plant, newest first.
+
+        Each item carries ``pressure_level`` (none/low/medium/high/critical),
+        ``inspected_at``, ``detected_pest_keys`` and ``symptoms_observed``.
+        Empty when none is recorded, ``None`` when the read failed.
+        """
+        return await self._async_read_ipm(plant_key, "inspections", list)
+
+    async def async_get_karenz(self, plant_key: str) -> list[dict[str, Any]] | None:
         """Fetch the active harvest-safety intervals (Karenz) for a plant.
 
         The backend returns a *list* of periods, each with ``active_ingredient``,
         ``treatment_name``, ``applied_at``, ``safety_interval_days`` and
         ``safe_date`` (empty list when no treatment imposes a waiting period).
+        ``None`` when the read failed.
         """
-        try:
-            return await self._request(
-                "GET",
-                f"{self._tenant_prefix}/ipm/plants/{plant_key}/karenz",
-            )
-        except KamerplanterApiError:
-            return []
+        return await self._async_read_ipm(plant_key, "karenz", list)
 
     async def async_get_harvest_safety(self, plant_key: str) -> dict[str, Any] | None:
         """Fetch whether a plant may be harvested given active Karenz periods.
 
-        Returns ``can_harvest`` (bool) and ``blocking_treatments`` (list).
+        Returns ``can_harvest`` (bool) and ``blocking_treatments`` (list), or
+        ``None`` when the read failed. ``None`` must never be read as "safe".
         """
-        try:
-            return await self._request(
-                "GET",
-                f"{self._tenant_prefix}/ipm/plants/{plant_key}/harvest-safety",
-            )
-        except KamerplanterApiError:
-            return None
+        return await self._async_read_ipm(plant_key, "harvest-safety", dict)
 
     # --- Home Assistant publishing (opt-in exposure selection) ---
 
@@ -740,4 +806,9 @@ class KamerplanterApi:
             )
         except KamerplanterNotFoundError:
             return None
-        return result.get("entity_keys", []) if result else []
+        if not isinstance(result, dict):
+            # "Nothing published" would remove every device.
+            raise KamerplanterConnectionError(
+                "Unexpected response for the published keys from Kamerplanter"
+            )
+        return result.get("entity_keys", [])

@@ -42,6 +42,7 @@
     "error": {
       "cannot_connect": "Cannot connect to Kamerplanter",
       "invalid_auth": "Invalid or missing API key",
+      "access_denied": "Kamerplanter denied access (HTTP 403). Check that the tenant is active and that the account is an active member of it.",
       "no_tenants": "No tenants found for this account",
       "unknown": "Unexpected error"
     },
@@ -380,6 +381,10 @@
     "lovelace_yaml_mode": {
       "title": "Kamerplanter cards need manual registration",
       "description": "Home Assistant runs Lovelace in YAML resource mode, so the Kamerplanter integration cannot register its custom cards automatically. Add the following entries to the `lovelace: resources:` list in your `configuration.yaml` and restart Home Assistant:\n\n```yaml\n{resources}\n```"
+    },
+    "tenant_access_denied": {
+      "title": "No access to the Kamerplanter tenant",
+      "description": "Kamerplanter accepts the API key but refuses access to the tenant `{tenant}`. A new API key for the same account does not help.\n\nCheck in Kamerplanter that:\n- the tenant exists and is active,\n- the account is an active member of the tenant,\n- the API key is not restricted to another tenant.\n\nThis message disappears once access works again."
     }
   }
 }
