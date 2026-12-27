@@ -17,6 +17,7 @@ from custom_components.kamerplanter.api import (
     KamerplanterAuthError,
     KamerplanterConnectionError,
 )
+from custom_components.kamerplanter.api import PagedList
 from custom_components.kamerplanter.coordinator import KamerplanterWeatherCoordinator
 
 
@@ -154,3 +155,26 @@ async def test_weather_coordinator_connection_error(hass) -> None:
     coord = KamerplanterWeatherCoordinator(hass, _mock_entry(), api)
     with pytest.raises(UpdateFailed):
         await coord._async_update_data()
+
+
+async def test_completeness_changes_only_with_the_data(hass) -> None:
+    """``data_complete`` describes ``data``, not the update still running.
+
+    While an update awaits, ``data`` is the previous result. Announcing the new
+    completeness early would let the device cleanup trust the old data.
+    """
+    sites = PagedList([{"key": "s1", "name": "Site"}])
+    sites.truncated = True
+    api = _weather_api(sites=sites)
+    coord = KamerplanterWeatherCoordinator(hass, _mock_entry(), api)
+    seen_during_update: list[bool] = []
+
+    async def record(_site: dict) -> dict:
+        seen_during_update.append(coord.data_complete)
+        return {"key": "s1"}
+
+    coord._build_site_record = record
+
+    assert await coord._async_update_data() == [{"key": "s1"}]
+    assert seen_during_update == [True]
+    assert coord.data_complete is False

@@ -300,7 +300,15 @@ class KamerplanterApi:
         ``/users/me`` accepts any valid key, so it does not prove access to the
         configured tenant.
         """
-        await self._request("GET", f"{self._tenant_prefix}/sites", params={"limit": 1})
+        answer = await self._request(
+            "GET", f"{self._tenant_prefix}/sites", params={"limit": 1}
+        )
+        # ``_request`` answers ``None`` for an unfollowed redirect or a non-JSON
+        # body; that proves nothing about access.
+        if not isinstance(answer, list):
+            raise KamerplanterConnectionError(
+                "Unexpected response for the sites list from Kamerplanter"
+            )
 
     async def async_get_plants(self) -> PagedList:
         """Fetch all plant instances, including removed ones."""

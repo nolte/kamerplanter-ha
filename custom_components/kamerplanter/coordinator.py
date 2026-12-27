@@ -209,6 +209,10 @@ class KamerplanterCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
     the backend. Nothing may be concluded from an element missing then. The
     coordinators the device cleanup relies on (plants, locations, runs, weather)
     maintain it.
+
+    An update sets it directly before it returns, with nothing awaited in
+    between: it has to describe ``data``, which still holds the previous
+    result while an update is running.
     """
 
     api: KamerplanterApi
@@ -290,7 +294,6 @@ class KamerplanterPlantCoordinator(KamerplanterCoordinator):
         with self._backend_errors():
             async with asyncio.timeout(30):
                 plants = await self.api.async_get_plants()
-                self.data_complete = not _is_truncated(plants)
                 published = await _fetch_published_keys(self.api, "plant")
                 active_plants = _filter_published(
                     [p for p in plants if not p.get("removed_on")], published
@@ -302,6 +305,7 @@ class KamerplanterPlantCoordinator(KamerplanterCoordinator):
                 ]
                 await asyncio.gather(*enrichment_tasks, return_exceptions=True)
 
+                self.data_complete = not _is_truncated(plants)
                 return active_plants
 
     async def _enrich_plant(self, plant: dict[str, Any]) -> None:
@@ -434,7 +438,7 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                 locations = await self.api.async_get_all_locations()
                 if self._all_tanks is None:
                     await self._async_load_tanks()
-                self.data_complete = not (
+                complete = not (
                     _is_truncated(locations)
                     or self._all_tanks is None
                     or _is_truncated(self._all_tanks)
@@ -595,6 +599,7 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                 if orphan_tanks:
                     locations.append({TANK_HOLDER_MARKER: True, "_tanks": orphan_tanks})
 
+                self.data_complete = complete
                 return locations
 
 
@@ -654,7 +659,6 @@ class KamerplanterRunCoordinator(KamerplanterCoordinator):
         with self._backend_errors():
             async with asyncio.timeout(30):
                 runs = await self.api.async_get_planting_runs()
-                self.data_complete = not _is_truncated(runs)
 
                 # Enrich each run in parallel. Isolating enrichment per run
                 # (return_exceptions=True) keeps a single run's failure from
@@ -665,6 +669,7 @@ class KamerplanterRunCoordinator(KamerplanterCoordinator):
                     return_exceptions=True,
                 )
 
+                self.data_complete = not _is_truncated(runs)
                 return runs
 
     async def _enrich_run(self, run: dict[str, Any]) -> None:
@@ -930,11 +935,11 @@ class KamerplanterWeatherCoordinator(KamerplanterCoordinator):
         with self._backend_errors():
             async with asyncio.timeout(30):
                 sites = await self.api.async_get_sites()
-                self.data_complete = not _is_truncated(sites)
                 records = await asyncio.gather(
                     *(self._build_site_record(site) for site in sites),
                     return_exceptions=True,
                 )
+                self.data_complete = not _is_truncated(sites)
                 return [r for r in records if isinstance(r, dict)]
 
     async def _build_site_record(self, site: dict[str, Any]) -> dict[str, Any]:
