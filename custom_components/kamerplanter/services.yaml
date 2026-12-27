@@ -31,9 +31,9 @@ fill_tank:
   fields:
     entity_id:
       name: Tank Entity
-      description: Any entity of the tank (e.g. sensor.kp_xxx_info or sensor.kp_xxx_fill_level).
+      description: The Tank Info sensor of the tank (e.g. sensor.main_tank_tank_info; the ID depends on the tank name and your HA language).
       required: false
-      example: "sensor.kp_90639_info"
+      example: "sensor.main_tank_tank_info"
       selector:
         entity:
           integration: kamerplanter
@@ -241,10 +241,10 @@ water_channel:
     entity_id:
       name: Channel Entity
       description: >-
-        A channel entity of the plant (e.g. sensor.kp_12345_drip_a_mix).
+        A channel entity of the plant (e.g. sensor.northern_lights_drip_a).
         The plant_key and channel_id are resolved automatically.
       required: false
-      example: "sensor.kp_12345_drip_a_mix"
+      example: "sensor.northern_lights_drip_a"
       selector:
         entity:
           integration: kamerplanter

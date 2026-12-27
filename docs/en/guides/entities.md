@@ -5,11 +5,16 @@ audience:
   - self-hosting-admin
 content_mode: reference
 track: user-docs
-last_updated: 2026-07-23
+last_updated: 2026-12-27
 ---
 # Entities
 
 The integration creates entities for you. You get one set per selected plant, location, and tank. Each entity belongs to one of the [7 coordinators](../development/architecture.md#coordinators-coordinatorpy). It refreshes on that coordinator's polling schedule.
+
+!!! note "Entity IDs are examples"
+    Home Assistant builds entity IDs from the device name and the entity name in your HA language. Your IDs therefore differ from the examples. The tables therefore give the entity name as an English Home Assistant shows it, and its language-independent key (`translation_key`). You find the real ID under **Settings** > **Devices & Services** > **Kamerplanter** on the device in question.
+
+    Example: the plant "Northern Lights" gets the entity `sensor.northern_lights_growth_phase` in an English Home Assistant and `sensor.northern_lights_wachstumsphase` in a German one.
 
 ---
 
@@ -17,20 +22,19 @@ The integration creates entities for you. You get one set per selected plant, lo
 
 **Per plant instance** (Plant Coordinator):
 
-| Entity | Description | Example |
-|--------|------------|---------|
-| `sensor.kp_{key}_phase` | Current growth phase | `flowering` |
-| `sensor.kp_{key}_days_in_phase` | Days in current phase | `14` |
-| `sensor.kp_{key}_nutrient_plan` | Assigned nutrient plan | `Bloom Week 3` |
-| `sensor.kp_{key}_phase_timeline` | Phase progression with attributes | see [Templates](automations.md#accessing-phase-attributes-via-jinja2-templates) |
-| `sensor.kp_{key}_next_phase` | Next planned phase | `ripening` |
-| `sensor.kp_{key}_days_until_watering` | Days until next watering | `2` |
-| `sensor.kp_{key}_next_watering` | Next watering date | `2026-04-16` |
-| `sensor.kp_{key}_active_channels` | Active nutrient channels | `2` |
-| `sensor.kp_{key}_{channel}_mix` | Mixing ratio per channel (ml/L) | Attributes: fertilizer amounts |
+| Entity (name in HA) | Key | Description | Example |
+|--------|-----|------------|---------|
+| Growth Phase | `phase` | Current growth phase | `flowering` |
+| Days in Phase | `days_in_phase` | Days in current phase | `14` |
+| Nutrient Plan | `nutrient_plan` | Name of the assigned nutrient plan | `Bloom Week 3` |
+| Phase Timeline | `phase_timeline` | Phase progression with attributes | see [Templates](automations.md#accessing-phase-attributes-via-jinja2-templates) |
+| Next Phase | `next_phase` | Next planned phase | `ripening` |
+| Days Until Watering | `days_until_watering` | Days until next watering | `2` |
+| Active Channels | `active_channels` | Number of active nutrient channels | `2` |
+| *Name of the channel* | `channel_mix` | Fertilizers in the channel. Attributes: amount per fertilizer (ml/L), `current_week`, `volume_liters` | `3` |
 
-!!! info "Phase enum values"
-    Possible values for `_phase`:
+!!! info "Phase enum"
+    The state of `phase`, `phase_timeline`, and `next_phase` is always the phase slug of the backend. Home Assistant shows the translated name for it (such as "Flowering" for `flowering`). In automations and templates you test the slug. Common values:
 
     - `germination`
     - `seedling`
@@ -49,27 +53,42 @@ The integration creates entities for you. You get one set per selected plant, lo
     - `leaf_phase`
     - `short_day_induction`
 
+!!! info "Where the watering date comes from"
+    The integration does not compute the date itself. It takes it from the backend:
+
+    1. If the plant has an open watering reminder, its due day applies (`source: care_task`).
+    2. Otherwise the next date from the watering schedule of the plant's active run applies (`source: run_schedule`).
+    3. If neither exists, the state is `unknown`.
+
+    A negative value means the date has passed.
+
+    Attributes: `next_watering_date`, `last_watered` (last confirmed watering), `interval_days`, `source`. If the backend deferred the watering, for example because of rain, `watering_deferred`, `watering_original_due_date`, `watering_rain_mm`, and `watering_rain_day` show it.
+
 ---
 
 ## Run Sensors
 
 **Per planting run** (Run Coordinator):
 
-| Entity | Description | Example |
-|--------|------------|---------|
-| `sensor.kp_{key}_status` | Run status | `active` |
-| `sensor.kp_{key}_plant_count` | Number of plants in run | `6` |
-| `sensor.kp_{key}_nutrient_plan` | Run's nutrient plan | `Grow Master` |
-| `sensor.kp_{key}_phase_timeline` | Run phase progression | Attributes per phase |
-| `sensor.kp_{key}_next_phase` | Next phase | `flowering` |
-| `sensor.kp_{key}_{channel}_mix` | Mixing ratio per channel | Attributes: fertilizer amounts |
+| Entity (name in HA) | Key | Description | Example |
+|--------|-----|------------|---------|
+| Status | `run_status` | Run status | `active` |
+| Plant Count | `plant_count` | Number of plants in run | `6` |
+| Nutrient Plan | `nutrient_plan` | Run's nutrient plan | `Grow Master` |
+| Phase Timeline | `phase_timeline` | Run phase progression | Attributes per phase |
+| Next Phase | `next_phase` | Next phase | `flowering` |
+| Days Until Watering | `days_until_watering` | Days until the next date in the run's watering schedule. Attributes: `next_watering_date`, `channels` (next date per channel) | `1` |
+| *Name of the channel* | `channel_mix` | Fertilizers in the channel. Attributes: amount per fertilizer (ml/L), `current_week`, `volume_liters` | `3` |
 
 !!! tip "Run-specific attributes"
-    Runs provide additional attributes on the `phase_timeline` sensor:
+    Runs expose extra attributes on the `phase_timeline` sensor:
 
     - `phase_week`
     - `phase_progress_pct`
     - `remaining_days`
+
+!!! info "Phases are slugs"
+    For runs and locations too, the state and the attribute names of the phase progression are phase slugs (`vegetative`), not display names. Home Assistant translates them in the UI.
 
 ---
 
@@ -77,18 +96,19 @@ The integration creates entities for you. You get one set per selected plant, lo
 
 **Per location** (Location Coordinator):
 
-| Entity | Description | Example |
-|--------|------------|---------|
-| `sensor.kp_loc_{key}_type` | Location type | `tent` |
-| `sensor.kp_loc_{key}_active_run_count` | Number of active runs | `1` |
-| `sensor.kp_loc_{key}_active_plant_count` | Number of active plants | `4` |
-| `sensor.kp_loc_{key}_plant_count` | Total plant count | `6` |
-| `sensor.kp_loc_{key}_run_status` | Active run status | `active` |
-| `sensor.kp_loc_{key}_run_phase` | Active run phase | `vegetative` |
-| `sensor.kp_loc_{key}_run_days_in_phase` | Days in current phase | `21` |
-| `sensor.kp_loc_{key}_run_nutrient_plan` | Run's nutrient plan | `Veg Standard` |
-| `sensor.kp_loc_{key}_run_next_phase` | Next phase | `flowering` |
-| `sensor.kp_loc_{key}_{channel}_mix` | Mixing ratio per channel | Attributes: fertilizer amounts |
+| Entity (name in HA) | Key | Description | Example |
+|--------|-----|------------|---------|
+| Location Type | `location_type` | Location type | `tent` |
+| Active Runs | `active_runs` | Number of active runs | `1` |
+| Active Plants | `active_plants` | Number of active plants | `4` |
+| Growth Phase | `phase` | Active run phase | `vegetative` |
+| Days in Phase | `days_in_phase` | Days in current phase | `21` |
+| Nutrient Plan | `nutrient_plan` | Run's nutrient plan | `Veg Standard` |
+| Next Phase | `next_phase` | Next phase | `flowering` |
+| Phase Timeline | `phase_timeline` | Phase progression of the active run | Attributes per phase |
+| *Name of the channel* | `channel_mix` | Fertilizers in the channel. Attributes: amount per fertilizer (ml/L), `current_week`, `volume_liters` | `3` |
+
+The sensors from "Growth Phase" onward exist only for locations with an active run.
 
 ---
 
@@ -96,10 +116,10 @@ The integration creates entities for you. You get one set per selected plant, lo
 
 **Per tank** (Location Coordinator):
 
-| Entity | Description | Example |
-|--------|------------|---------|
-| `sensor.kp_{key}_info` | Tank info (name, type) | `Main Tank` |
-| `sensor.kp_{key}_volume` | Current volume (L) | `45.0` |
+| Entity (name in HA) | Key | Description | Example |
+|--------|-----|------------|---------|
+| Tank Info | `tank_info` | Name of the tank. Attributes: `last_fill_at`, `fill_age_days`, `last_fill_type`, `volume_liters`, `tank_type` | `Main Tank` |
+| Volume | `tank_volume` | Capacity of the tank (L) | `45.0` |
 
 ---
 
@@ -107,34 +127,40 @@ The integration creates entities for you. You get one set per selected plant, lo
 
 **Per plant** (IPM Coordinator):
 
-| Entity | Description | Example |
-|--------|------------|---------|
-| `sensor.kp_{key}_pest_pressure` | Pest pressure (enum: `none`, `low`, `medium`, `high`, `critical`) | `low` |
-| `sensor.kp_{key}_karenz_remaining` | Remaining waiting period until harvest (days) | `3` |
-| `sensor.kp_{key}_last_inspection_days` | Days since last inspection | `5` |
+| Entity (name in HA) | Key | Description | Example |
+|--------|-----|------------|---------|
+| Pest Pressure | `pest_pressure` | Pest pressure (enum: `none`, `low`, `medium`, `high`, `critical`) | `low` |
+| Harvest Waiting Period | `karenz_remaining` | Remaining waiting period until harvest (days) | `3` |
+| Days Since Inspection | `last_inspection_days` | Days since last inspection | `5` |
+
+!!! info "Unknown instead of safe"
+    If the integration cannot read the IPM data of a plant, pest pressure, safe to harvest, and pest alert are `unknown`. They then do not misreport "no pests" or "safe to harvest".
 
 ---
 
 ## Server Sensors
 
-| Entity | Description | Example |
-|--------|------------|---------|
-| `sensor.kp_tasks_due_today` | Tasks due today | `3` |
-| `sensor.kp_tasks_overdue` | Overdue tasks | `1` |
-| `sensor.kp_next_watering` | Next watering date | `2026-04-15` |
+| Entity (name in HA) | Key | Description | Example |
+|--------|-----|------------|---------|
+| Tasks Due Today | `tasks_due_today` | Tasks due today | `3` |
+| Tasks Overdue | `tasks_overdue` | Overdue tasks | `1` |
+| Next Watering | `next_watering` | Plant with the next watering task due. The date is in the `due_date` attribute | `Monstera` |
+
+!!! info "Which tasks count"
+    The integration reads all open tasks: those not yet started and those already started. Suggestions you have not yet accepted in Kamerplanter do not count. A task is overdue from the day after its due day.
 
 ---
 
 ## Binary Sensors
 
-| Entity | Description | Coordinator |
-|--------|------------|-------------|
-| `binary_sensor.kp_{key}_needs_attention` | Plant has overdue tasks | Alert |
-| `binary_sensor.kp_loc_{key}_needs_attention` | Location has overdue tasks | Alert |
-| `binary_sensor.kp_care_overdue` | Care tasks overdue | Alert |
-| `binary_sensor.kp_{key}_harvest_safe` | Harvest safe (waiting period elapsed) | IPM |
-| `binary_sensor.kp_{key}_pest_alert` | Pest infestation detected | IPM |
-| `binary_sensor.kp_site_{key}_frost_forecast` | Per-site frost warning from the weather forecast | Weather |
+| Entity (name in HA) | Key | Description | Coordinator |
+|--------|-----|------------|-------------|
+| Needs Attention | `needs_attention` | Plant has overdue tasks. Every active plant has this sensor | Alert |
+| Needs Attention | `needs_attention` | Location or one of its plants has overdue tasks | Alert |
+| Care Overdue | `care_overdue` | At least one task is overdue (attribute: `overdue_count`) | Alert |
+| Safe to Harvest | `harvest_safe` | Harvest safe (waiting period elapsed) | IPM |
+| Pest Alert | `pest_alert` | Pest pressure `high` or `critical` | IPM |
+| Frost Forecast | `frost_forecast` | Per-site frost warning from the weather forecast | Weather |
 
 !!! info "Frost forecast states and attributes"
     The frost sensor is `on` when frost is expected within the forecast horizon. It stays `unknown` when the backend has no forecast source for the site (no coordinates, or weather disabled) — instead of misreporting "no frost". Attributes: `min_temperature`, `expected_date`, `source`.
@@ -143,7 +169,7 @@ The integration creates entities for you. You get one set per selected plant, lo
     ```yaml
     trigger:
       - platform: state
-        entity_id: binary_sensor.kp_care_overdue
+        entity_id: binary_sensor.kamerplanter_care_overdue  # example ID
         to: "on"
     action:
       - service: notify.mobile_app_phone
@@ -156,42 +182,41 @@ The integration creates entities for you. You get one set per selected plant, lo
 
 ## Calendar, Todo, Button
 
-| Entity | Description | Coordinator |
-|--------|------------|-------------|
-| `calendar.kp_phases` | Growth phases as multi-day events | Plant |
-| `calendar.kp_tasks` | Pending tasks with due dates | Task |
-| `todo.kp_tasks` | Task list — checking off marks tasks as done in the backend | Task |
-| `button.kp_refresh_all` | Manual refresh of all coordinators | — |
+| Entity (name in HA) | Platform | Description | Coordinator |
+|--------|----------|------------|-------------|
+| Growth Phases | `calendar` | Growth phases as multi-day events | Plant |
+| Tasks | `calendar` | Pending tasks with due dates | Task |
+| Tasks | `todo` | Task list — checking off marks tasks as done in the backend | Task |
+| Refresh All Data | `button` | Manual refresh of all coordinators | — |
 
 !!! tip "Todo sync"
     When you check off a task in the HA todo list, the integration marks it as done in the Kamerplanter backend. This also fires a `kamerplanter_task_completed` event.
+
+!!! warning "Tasks that require a photo"
+    If a task requires a photo, Home Assistant cannot complete it. You then get an error message and complete the task in Kamerplanter.
 
 ---
 
 ## Events
 
-The integration fires events that you can use as triggers in automations:
+The integration fires three events that you can use as triggers in automations:
 
-| Event | Description |
-|-------|------------|
-| `kamerplanter_phase` | Phase transition for a plant or run |
-| `kamerplanter_care_due` | Care reminder due |
-| `kamerplanter_task_due` | Task due |
-| `kamerplanter_task_completed` | Task checked off via todo entity |
-| `kamerplanter_tank_alert` | Tank alert (low level, old solution) |
-| `kamerplanter_harvest` | Harvest notification |
-| `kamerplanter_ipm_alert` | Pest/disease alert (IPM — Integrated Pest Management) |
-| `kamerplanter_sensor_alert` | Sensor offline or threshold exceeded |
-| `kamerplanter_weather_alert` | Weather warning |
-| `kamerplanter_seasonal` | Seasonal reminder |
-| `kamerplanter_data_refreshed` | Manual refresh via button |
+| Event | Description | Data |
+|-------|------------|------|
+| `kamerplanter_task_completed` | Task checked off via todo entity | `entry_id`, `task_key` |
+| `kamerplanter_ipm_alert` | Pest pressure of a plant rises to an alert level (IPM — Integrated Pest Management) | `plant_key`, `plant_name`, `pressure_level`, `detected_pest_keys` |
+| `kamerplanter_data_refreshed` | Manual refresh via button | `entry_id`, `timestamp` |
+
+A fourth event does not come from the integration but directly from the Kamerplanter backend: `kamerplanter_notification`. The backend fires it for every notification when its Home Assistant channel is set up. The data holds `notification_key`, `type`, `title`, `body`, `urgency` and `data`.
+
+There are no separate events for phase changes, due tasks, tank, harvest or weather messages. Use a state trigger on the matching sensor instead.
 
 !!! example "Event as trigger"
     ```yaml
     trigger:
       - platform: event
-        event_type: kamerplanter_phase
+        event_type: kamerplanter_ipm_alert
     condition:
       - condition: template
-        value_template: "{{ trigger.event.data.new_phase == 'flowering' }}"
+        value_template: "{{ trigger.event.data.pressure_level == 'critical' }}"
     ```

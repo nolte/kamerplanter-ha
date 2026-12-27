@@ -16,7 +16,7 @@ Style Guide: spec/style-guides/HA-INTEGRATION.md §9
 
 ## 1. Ziel
 
-Optimierung der 5 DataUpdateCoordinators:
+Optimierung der 7 DataUpdateCoordinators:
 - `_async_setup()` fuer einmaliges Laden von Stammdaten
 - `always_update=False` um unnoetige Entity-Updates zu vermeiden
 - `async_timeout` fuer jeden API-Call
@@ -28,7 +28,7 @@ Optimierung der 5 DataUpdateCoordinators:
 
 ## 2. Allgemeine Coordinator-Anpassungen
 
-### 2.1 Basis-Constructor (alle 5 Coordinators)
+### 2.1 Basis-Constructor (alle 7 Coordinators)
 
 **Vorher:**
 ```python
@@ -138,17 +138,33 @@ async def _async_update_data(self) -> list[dict[str, Any]]:
 async def _enrich_plant(self, plant: dict[str, Any]) -> None:
     """Enrich a single plant with nutrient plan, dosages, and history."""
     key = plant["key"]
-    started = plant.get("current_phase_started_at")
 
-    # Nutrient plan
+    # Nutrient plan + Phase Entries (fuer die Plan-Woche benoetigt)
     try:
-        plant["_nutrient_plan"] = await self.api.async_get_plant_nutrient_plan(key)
+        plan = await self.api.async_get_plant_nutrient_plan(key)
+        plant["_nutrient_plan"] = plan
+        if plan and plan.get("key"):
+            plan["phase_entries"] = await self.api.async_get_plan_phase_entries(plan["key"])
     except Exception:
         plant["_nutrient_plan"] = None
 
-    # Current dosages (nur wenn Plan und Phase vorhanden)
-    if started and plant.get("_nutrient_plan"):
-        week = _calc_current_week(started)
+    # Current dosages (nur wenn Plan vorhanden)
+    # Die Woche ist die Woche des PLANS, wie sie die Backend-Engine liest:
+    # week_start des Phase-Eintrags + Wochen in der Phase. Nicht die Wochen seit
+    # current_phase_started_at. Hat der Plan keinen Eintrag fuer die Phase,
+    # bleiben nur die Wochen seit planted_on.
+    plan = plant.get("_nutrient_plan")
+    if plan:
+        week = _calc_plan_week(
+            plan,
+            plan.get("phase_entries", []),
+            plant.get("current_phase"),
+            plant.get("current_phase_started_at"),
+        )
+        if week is not None:
+            plant["_current_week"] = week
+        else:
+            week = _calc_current_week(plant.get("planted_on"))
         try:
             plant["_current_dosages"] = await self.api.async_get_plant_current_dosages(key, week)
         except Exception:
@@ -257,9 +273,9 @@ Um die API-Call-Anzahl fundamental zu reduzieren, sollten folgende Bulk-Endpoint
 
 ## 9. Akzeptanzkriterien
 
-- [ ] Alle 5 Coordinators haben `config_entry=entry` Parameter
-- [ ] Alle 5 Coordinators haben `always_update=False`
-- [ ] Alle 5 Coordinators haben `async_timeout.timeout()` in `_async_update_data`
+- [ ] Alle 7 Coordinators haben `config_entry=entry` Parameter
+- [ ] Alle 7 Coordinators haben `always_update=False`
+- [ ] Alle 7 Coordinators haben ein Timeout (`asyncio.timeout()`) in `_async_update_data`
 - [ ] PlantCoordinator und LocationCoordinator haben `_async_setup()` fuer Stammdaten
 - [ ] PlantCoordinator nutzt `asyncio.gather()` fuer paralleles Enrichment
 - [ ] Fertilizer-Lookup wird nicht bei jedem Poll neu geladen

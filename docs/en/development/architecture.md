@@ -4,7 +4,7 @@ audience:
   - maintainers
 content_mode: explanation
 track: developer-docs
-last_updated: 2026-07-23
+last_updated: 2026-12-27
 ---
 # Architecture
 
@@ -51,7 +51,8 @@ Data flows in one direction. The chain has four stages:
 
 - aiohttp-based HTTP client against the Kamerplanter backend
 - Tenant-scoped endpoints via `_tenant_prefix`
-- Error handling with `KamerplanterApiError`
+- Error handling with `KamerplanterApiError`: HTTP 401 leads to reauthentication, HTTP 403 does not (`KamerplanterPermissionError`; without access to the tenant a repair notice appears)
+- List endpoints are read page by page (200 rows per page, at most 10 pages). A list cut off at that bound is marked `truncated`, and the device cleanup is then skipped
 
 ### Coordinators (`coordinator.py`)
 
@@ -62,8 +63,8 @@ Seven `DataUpdateCoordinator` ([HA's built-in polling manager](https://developer
 | **Plant** | Plants, phases, dosages | 300s |
 | **Location** | Locations, tanks, fill levels | 300s |
 | **Run** | Planting runs, run status, plant counts | 300s |
-| **Alert** | Overdue tasks, sensor status | 60s |
-| **Task** | Pending tasks | 300s |
+| **Alert** | Overdue tasks | 60s |
+| **Task** | Open tasks (pending and started) | 300s |
 | **IPM** (Integrated Pest Management) | Pest pressure, waiting period, harvest safety | 120s |
 | **Weather** | Per-site frost forecast | 1800s |
 
@@ -75,7 +76,7 @@ Seven `DataUpdateCoordinator` ([HA's built-in polling manager](https://developer
 | File | Platform | Entities | Coordinators |
 |------|----------|----------|----------------|
 | `sensor.py` | `sensor` | Plants, runs, locations, tanks, server | Plant, Location, Run, IPM |
-| `binary_sensor.py` | `binary_sensor` | Attention, care, sensor status, frost | Alert, IPM, Weather |
+| `binary_sensor.py` | `binary_sensor` | Attention, care, safe to harvest, pest alert, frost | Alert, IPM, Weather |
 | `calendar.py` | `calendar` | Phases, tasks | Plant, Task |
 | `todo.py` | `todo` | Task list | Task |
 | `button.py` | `button` | Refresh all | — |

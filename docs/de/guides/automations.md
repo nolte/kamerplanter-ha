@@ -4,7 +4,7 @@ audience:
   - ha-end-users
 content_mode: how-to
 track: user-docs
-last_updated: 2026-07-23
+last_updated: 2026-12-27
 ---
 # Automationen
 
@@ -12,6 +12,9 @@ Kamerplanter-Entities lassen sich direkt in HA-Automationen nutzen. Hier einige 
 
 !!! note "Voraussetzung"
     Diese Beispiele setzen voraus, dass du die Grundlagen von HA-Automationen kennst. Falls nicht, beginne mit der [HA-Automations-Dokumentation](https://www.home-assistant.io/docs/automation/).
+
+!!! note "Entity-IDs sind Beispiele"
+    Home Assistant bildet die Entity-IDs aus dem Gerätenamen und dem Namen der Entity in deiner HA-Sprache. Deine IDs weichen deshalb von den Beispielen ab. Die Beispiele gehen von einer Pflanze „Northern Lights", einem Tank „Haupttank" und einem deutschen Home Assistant aus. Ersetze die IDs durch deine eigenen. Welche Entities es gibt, steht unter [Entities](entities.md).
 
 ---
 
@@ -23,7 +26,7 @@ Kamerplanter meldet einen Phasenwechsel zu "Blüte". Diese Automation stellt das
 alias: "KP: Bluete-Start - 12/12 Licht"
 trigger:
   - platform: state
-    entity_id: sensor.kp_northern_lights_phase
+    entity_id: sensor.northern_lights_wachstumsphase
     to: "flowering"
 action:
   - service: automation.turn_off
@@ -48,7 +51,7 @@ Das IPM-Modul (Integrierter Pflanzenschutz) bewertet den Schädlingsdruck pro Pf
 alias: "KP: Schädlingsalarm"
 trigger:
   - platform: state
-    entity_id: binary_sensor.kp_northern_lights_pest_alert
+    entity_id: binary_sensor.northern_lights_schaedlingsalarm
     to: "on"
 action:
   - service: notify.mobile_app_phone
@@ -56,30 +59,34 @@ action:
       title: "Schädlingsdruck erkannt"
       message: >
         Northern Lights: Schädlingsdruck
-        {{ states('sensor.kp_northern_lights_pest_pressure') }}.
+        {{ states('sensor.northern_lights_befallsdruck') }}.
         Letzte Kontrolle vor
-        {{ states('sensor.kp_northern_lights_last_inspection_days') }} Tagen.
+        {{ states('sensor.northern_lights_tage_seit_inspektion') }} Tagen.
 ```
 
 !!! tip "Erntesicherheit prüfen"
-    `binary_sensor.kp_{key}_harvest_safe` zeigt an, ob die Karenzzeit (Wartezeit vor der Ernte) abgelaufen ist. `sensor.kp_{key}_karenz_remaining` nennt die verbleibenden Tage.
+    Der Binary Sensor „Erntefreigabe" (`harvest_safe`) zeigt an, ob die Karenzzeit (Wartezeit vor der Ernte) abgelaufen ist. Der Sensor „Karenzzeit bis Ernte" (`karenz_remaining`) nennt die verbleibenden Tage.
 
 ---
 
 ## Tank nachfüllen
 
+Die Integration kennt das Alter der Nährlösung, nicht den Füllstand. Das Attribut `fill_age_days` des Tank-Info-Sensors zählt die Tage seit dem letzten Füll-Event. Diese Automation erinnert dich nach 14 Tagen:
+
 ```yaml
 alias: "KP: Tank nachfüllen"
 trigger:
   - platform: numeric_state
-    entity_id: sensor.kp_haupttank_volume
-    below: 10
+    entity_id: sensor.haupttank_tank_info
+    attribute: fill_age_days
+    above: 14
 action:
   - service: notify.mobile_app_phone
     data:
-      title: "Tank fast leer!"
+      title: "Nährlösung erneuern!"
       message: >
-        Restvolumen: {{ states('sensor.kp_haupttank_volume') }} L.
+        Letzte Befüllung vor
+        {{ state_attr('sensor.haupttank_tank_info', 'fill_age_days') }} Tagen.
         Jetzt nachfüllen und das Füll-Event erfassen.
 ```
 
@@ -90,18 +97,21 @@ action:
 
 ## Actionable Care Notification
 
-Pflege-Erinnerungen mit Aktions-Buttons direkt in der Benachrichtigung — erledigt oder verwerfen:
+Pflege-Erinnerungen mit Aktions-Buttons direkt in der Benachrichtigung — erledigt oder verwerfen. Das Event `kamerplanter_notification` sendet das Kamerplanter-Backend, wenn dort der Home-Assistant-Kanal eingerichtet ist:
 
 ```yaml
 alias: "KP: Pflege-Erinnerung"
 trigger:
   - platform: event
-    event_type: kamerplanter_care_due
+    event_type: kamerplanter_notification
+condition:
+  - condition: template
+    value_template: "{{ trigger.event.data.type.startswith('care.') }}"
 action:
   - service: notify.mobile_app_phone
     data:
-      title: "Pflege fällig"
-      message: "{{ trigger.event.data.message }}"
+      title: "{{ trigger.event.data.title }}"
+      message: "{{ trigger.event.data.body }}"
       data:
         actions:
           - action: "CONFIRM_CARE_{{ trigger.event.data.notification_key }}"
@@ -123,47 +133,51 @@ Nutze den `days_until_watering`-Sensor, um rechtzeitig zu erinnern:
 alias: "KP: Morgen gießen"
 trigger:
   - platform: numeric_state
-    entity_id: sensor.kp_northern_lights_days_until_watering
+    entity_id: sensor.northern_lights_tage_bis_giessen
     below: 2
 action:
   - service: notify.mobile_app_phone
     data:
       title: "Gießen bald fällig"
       message: >
-        {{ state_attr('sensor.kp_northern_lights_days_until_watering', 'friendly_name') }}:
-        Naechste Bewasserung am {{ states('sensor.kp_northern_lights_next_watering') }}
+        {{ state_attr('sensor.northern_lights_tage_bis_giessen', 'friendly_name') }}:
+        Nächste Bewässerung am
+        {{ state_attr('sensor.northern_lights_tage_bis_giessen', 'next_watering_date') }}
 ```
+
+!!! info "Kein Termin, kein Trigger"
+    Kennt das Backend keinen Gießtermin für die Pflanze, ist der Sensor `unknown`. Die Automation löst dann nicht aus. Woher der Termin kommt, steht unter [Entities](entities.md#pflanzen-sensoren).
 
 ---
 
 ## Phasen-Attribute per Jinja2-Template
 
-Die Sensoren `phase_timeline` und `phase` stellen strukturierte Attribute bereit. Jinja2-Templates können diese Attribute kombinieren.
+Die Sensoren `phase_timeline` und `phase` stellen strukturierte Attribute bereit. Jinja2-Templates können diese Attribute kombinieren. Die Phasen heißen dabei immer wie der Slug des Backends (`flowering`), nicht wie der übersetzte Anzeigename.
 
 ### Aktuelle Phasen-Details abrufen
 
 ```yaml
 # Tage in aktueller Phase (dynamisch)
-{{ state_attr('sensor.kp_345249_phase_timeline',
-              states('sensor.kp_345249_phase')).days }}
+{{ state_attr('sensor.northern_lights_phasen_zeitstrahl',
+              states('sensor.northern_lights_wachstumsphase')).days }}
 
 # Startdatum der aktuellen Phase
-{{ state_attr('sensor.kp_345249_phase_timeline',
-              states('sensor.kp_345249_phase')).started }}
+{{ state_attr('sensor.northern_lights_phasen_zeitstrahl',
+              states('sensor.northern_lights_wachstumsphase')).started }}
 
 # Status der aktuellen Phase (current/completed)
-{{ state_attr('sensor.kp_345249_phase_timeline',
-              states('sensor.kp_345249_phase')).status }}
+{{ state_attr('sensor.northern_lights_phasen_zeitstrahl',
+              states('sensor.northern_lights_wachstumsphase')).status }}
 ```
 
 ### Bestimmte Phase direkt abfragen
 
 ```yaml
 # Wann hat die vegetative Phase begonnen?
-{{ state_attr('sensor.kp_345249_phase_timeline', 'vegetative').started }}
+{{ state_attr('sensor.northern_lights_phasen_zeitstrahl', 'vegetative').started }}
 
 # Wie viele Tage hat die Keimung gedauert?
-{{ state_attr('sensor.kp_345249_phase_timeline', 'germination').days }}
+{{ state_attr('sensor.northern_lights_phasen_zeitstrahl', 'germination').days }}
 ```
 
 ### Markdown-Card mit Phasen-Info
@@ -171,17 +185,17 @@ Die Sensoren `phase_timeline` und `phase` stellen strukturierte Attribute bereit
 ```yaml
 type: markdown
 content: >
-  **{{ states('sensor.kp_345249_phase') | title }}** seit
-  {{ state_attr('sensor.kp_345249_phase_timeline',
-                 states('sensor.kp_345249_phase')).days }} Tagen
-  (Start: {{ state_attr('sensor.kp_345249_phase_timeline',
-                         states('sensor.kp_345249_phase')).started }})
+  **{{ states('sensor.northern_lights_wachstumsphase') | title }}** seit
+  {{ state_attr('sensor.northern_lights_phasen_zeitstrahl',
+                 states('sensor.northern_lights_wachstumsphase')).days }} Tagen
+  (Start: {{ state_attr('sensor.northern_lights_phasen_zeitstrahl',
+                         states('sensor.northern_lights_wachstumsphase')).started }})
 
-  Naechste Phase: **{{ states('sensor.kp_345249_next_phase') | default('--') }}**
+  Naechste Phase: **{{ states('sensor.northern_lights_naechste_phase') | default('--') }}**
 ```
 
 !!! tip "Attribut-Zugriff allgemein"
-    Das Muster `state_attr('sensor.kp_{id}_phase_timeline', states('sensor.kp_{id}_phase'))` funktioniert für alle Kamerplanter-Pflanzen und Planting Runs. Bei Runs gibt es zusätzliche Attribute:
+    Der Zustand des `phase_timeline`-Sensors ist selbst der Slug der aktuellen Phase. Das Muster `state_attr(X, states(X))` mit der ID deines `phase_timeline`-Sensors als `X` funktioniert deshalb für Pflanzen, Planting Runs und Standorte. Bei Runs gibt es zusätzliche Attribute:
 
     - `phase_week`
     - `phase_progress_pct`

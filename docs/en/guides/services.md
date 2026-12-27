@@ -5,11 +5,14 @@ audience:
   - self-hosting-admin
 content_mode: reference
 track: user-docs
-last_updated: 2026-07-23
+last_updated: 2026-12-27
 ---
 # Services
 
-The integration provides 5 services. Use these services in automations, scripts, and the developer console.
+The integration provides 8 services. Use these services in automations, scripts, and the developer console.
+
+!!! note "Entity IDs are examples"
+    Home Assistant builds entity IDs from the device name and the entity name in your HA language. Your IDs therefore differ from the examples. Pick the entity in the developer console instead of typing the ID.
 
 ---
 
@@ -20,7 +23,7 @@ Records a tank fill event. The service resolves current dosages from the nutrien
 ```yaml
 service: kamerplanter.fill_tank
 data:
-  entity_id: sensor.kp_90639_info
+  entity_id: sensor.main_tank_tank_info  # example ID
   fill_type: full_change
   measured_ec_ms: 1.8
   measured_ph: 6.2
@@ -30,7 +33,7 @@ data:
 | Parameter | Required | Description |
 |-----------|----------|------------|
 | `entity_id` | Yes | Tank info sensor |
-| `fill_type` | Yes | `full_change`, `top_up`, or `adjustment` |
+| `fill_type` | No | `full_change` (default), `top_up`, or `adjustment` |
 | `volume_liters` | No | Fill volume in liters |
 | `target_ec_ms` | No | Target EC value (mS/cm) of an adjustment |
 | `target_ph` | No | Target pH value of an adjustment |
@@ -50,7 +53,7 @@ Records a watering event for a delivery channel. The service resolves dosages an
 ```yaml
 service: kamerplanter.water_channel
 data:
-  entity_id: sensor.kp_12345_giesswasser_mix
+  entity_id: sensor.northern_lights_drip_a  # example ID
   volume_liters: 2.5
   application_method: drench
   measured_ec_ms: 1.6
@@ -92,7 +95,7 @@ data:
 | Parameter | Required | Description |
 |-----------|----------|------------|
 | `notification_key` | Yes | Notification key |
-| `action` | Yes | `confirmed` confirms the care. `skipped` only dismisses the notification |
+| `action` | No | `confirmed` (default) confirms the care. `skipped` only dismisses the notification |
 
 !!! warning "`skipped` does not skip a task"
     With `skipped` the care task stays open and due. To really skip a task, use [`skip_task`](#kamerplanterskip_task).
@@ -129,8 +132,11 @@ Marks a Kamerplanter task as completed. Same parameters as [`start_task`](#kamer
 ```yaml
 service: kamerplanter.complete_task
 data:
-  entity_id: todo.kp_tasks
+  entity_id: sensor.kamerplanter_next_watering  # example ID, entity with a `task_key` attribute
 ```
+
+!!! warning "Tasks that require a photo"
+    If a task requires a photo, the service fails with an error message. Home Assistant cannot upload a photo. Complete the task in Kamerplanter then.
 
 ---
 

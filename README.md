@@ -64,7 +64,7 @@ Configurable under **Settings > Devices & Services > Kamerplanter > Configure**:
 | Plants | 300s | 120s | Plant instances, phases, dosages (also drives the run coordinator) |
 | Locations | 300s | 120s | Sites, tanks, runs |
 | Alerts | 60s | 30s | Overdue tasks |
-| Tasks | 300s | 120s | Pending tasks |
+| Tasks | 300s | 120s | Open tasks (pending and started) |
 | IPM (Integrated Pest Management) | 120s | 60s | Pest pressure, harvest waiting period, inspection |
 | Weather | 1800s | 600s | Per-site frost forecast |
 
@@ -72,40 +72,42 @@ Configurable under **Settings > Devices & Services > Kamerplanter > Configure**:
 
 ### Sensors
 
+Home Assistant builds entity IDs from the device name and the entity name in your HA language, so your IDs differ from any example. The lists below therefore give the language-independent key (`translation_key`) of each entity; the IDs in the YAML examples further down are examples for an English Home Assistant. Example: the plant "Northern Lights" gets `sensor.northern_lights_growth_phase` in English and `sensor.northern_lights_wachstumsphase` in German.
+
 **Per plant instance:**
-`sensor.kp_{key}_phase`, `_days_in_phase`, `_nutrient_plan`, `_phase_timeline`, `_next_phase`, `_active_channels`, `_{channel}_mix`, `_pest_pressure`, `_karenz_remaining`, `_last_inspection_days`
+`phase`, `days_in_phase`, `nutrient_plan`, `phase_timeline`, `next_phase`, `active_channels`, `days_until_watering`, `channel_mix` (one per channel), `pest_pressure`, `karenz_remaining`, `last_inspection_days`
 
 **Per planting run:**
-`sensor.kp_{key}_status`, `_plant_count`, `_nutrient_plan`, `_phase_timeline`, `_next_phase`, `_{channel}_mix`
+`run_status`, `plant_count`, `nutrient_plan`, `phase_timeline`, `next_phase`, `days_until_watering`, `channel_mix` (one per channel)
 
 **Per location:**
-`sensor.kp_loc_{key}_type`, `_active_run_count`, `_active_plant_count`, `_run_phase`, `_run_days_in_phase`, `_run_nutrient_plan`, `_run_next_phase`, `_{channel}_mix`
+`location_type`, `active_runs`, `active_plants`; with an active run also `phase`, `days_in_phase`, `nutrient_plan`, `next_phase`, `phase_timeline`, `channel_mix` (one per channel)
 
 **Per tank:**
-`sensor.kp_{key}_info`, `_volume`
+`tank_info`, `tank_volume` (capacity)
 
 **Server:**
-`sensor.kp_tasks_due_today`, `_tasks_overdue`, `_next_watering`
+`tasks_due_today`, `tasks_overdue`, `next_watering`
 
 ### Binary sensors
 
-| Entity | Description |
+| Entity (key) | Description |
 |--------|-------------|
-| `binary_sensor.kp_{key}_needs_attention` | Plant has overdue tasks |
-| `binary_sensor.kp_loc_{key}_needs_attention` | Location has overdue tasks |
-| `binary_sensor.kp_care_overdue` | Care tasks overdue (attribute: `overdue_count`) |
-| `binary_sensor.kp_{key}_harvest_safe` | Harvest waiting period elapsed — safe to harvest |
-| `binary_sensor.kp_{key}_pest_alert` | Pest/disease pressure detected |
-| `binary_sensor.kp_site_{key}_frost_forecast` | Per-site frost warning from the weather forecast |
+| `needs_attention` (per plant) | Plant has overdue tasks |
+| `needs_attention` (per location) | Location or one of its plants has overdue tasks |
+| `care_overdue` (server) | At least one task is overdue (attribute: `overdue_count`) |
+| `harvest_safe` (per plant) | Harvest waiting period elapsed — safe to harvest |
+| `pest_alert` (per plant) | Pest pressure `high` or `critical` |
+| `frost_forecast` (per site) | Per-site frost warning from the weather forecast |
 
 ### Calendar, Todo, Button
 
-| Entity | Description |
+| Entity (key) | Description |
 |--------|-------------|
-| `calendar.kp_phases` | Growth phases as multi-day events |
-| `calendar.kp_tasks` | Pending tasks with due dates |
-| `todo.kp_tasks` | Task list — checking off marks tasks as done in the backend |
-| `button.kp_refresh_all` | Manual refresh of all coordinators |
+| `phases` (calendar) | Growth phases as multi-day events |
+| `tasks` (calendar) | Pending tasks with due dates |
+| `tasks` (todo) | Task list — checking off marks tasks as done in the backend |
+| `refresh_all` (button) | Manual refresh of all coordinators |
 
 ## Services
 
@@ -116,7 +118,7 @@ Records a tank fill event. Automatically resolves current dosages from the nutri
 ```yaml
 service: kamerplanter.fill_tank
 data:
-  entity_id: sensor.kp_90639_info
+  entity_id: sensor.main_tank_tank_info  # example ID
   fill_type: full_change
   measured_ec_ms: 1.8
   measured_ph: 6.2
@@ -129,7 +131,7 @@ Records a watering event for a delivery channel. Resolves the dosages from the n
 ```yaml
 service: kamerplanter.water_channel
 data:
-  entity_id: sensor.kp_12345_giesswasser_mix
+  entity_id: sensor.northern_lights_drip_a  # example ID
   volume_liters: 2.5
 ```
 
@@ -154,19 +156,19 @@ Force re-poll or clear coordinator cache.
 
 ## Automation examples
 
-**Tank refill on low level:**
+**Tank refill reminder by solution age** (the integration knows the age of the last fill, not the fill level):
 ```yaml
 automation:
   trigger:
     - platform: numeric_state
-      entity_id: sensor.kp_90639_volume
-      below: 10
+      entity_id: sensor.main_tank_tank_info  # example ID
+      attribute: fill_age_days
+      above: 14
   action:
-    - service: kamerplanter.fill_tank
+    - service: notify.mobile_app_phone
       data:
-        entity_id: sensor.kp_90639_info
-        fill_type: top_up
-        volume_liters: 30
+        title: "Renew the nutrient solution"
+        message: "Refill the tank and record the fill with kamerplanter.fill_tank."
 ```
 
 **Daily watering with attention check:**
@@ -177,12 +179,12 @@ automation:
       at: "08:00:00"
   condition:
     - condition: state
-      entity_id: binary_sensor.kp_12345_needs_attention
+      entity_id: binary_sensor.northern_lights_needs_attention  # example ID
       state: "on"
   action:
     - service: kamerplanter.water_channel
       data:
-        entity_id: sensor.kp_12345_giesswasser_mix
+        entity_id: sensor.northern_lights_drip_a  # example ID
 ```
 
 **Actionable care notification:**
@@ -190,12 +192,15 @@ automation:
 automation:
   trigger:
     - platform: event
-      event_type: kamerplanter_care_due
+      event_type: kamerplanter_notification  # fired by the backend's Home Assistant channel
+  condition:
+    - condition: template
+      value_template: "{{ trigger.event.data.type.startswith('care.') }}"
   action:
     - service: notify.mobile_app_phone
       data:
-        title: "Care due"
-        message: "{{ trigger.event.data.message }}"
+        title: "{{ trigger.event.data.title }}"
+        message: "{{ trigger.event.data.body }}"
         data:
           actions:
             - action: "CONFIRM_CARE_{{ trigger.event.data.notification_key }}"
@@ -209,16 +214,10 @@ automation:
 | Event | Description |
 |-------|-------------|
 | `kamerplanter_task_completed` | Task checked off via todo entity |
+| `kamerplanter_ipm_alert` | Pest pressure of a plant rises to an alert level |
 | `kamerplanter_data_refreshed` | Manual refresh via button |
-| `kamerplanter_care_due` | Care reminder due |
-| `kamerplanter_phase` | Phase transition |
-| `kamerplanter_tank_alert` | Tank alert (low level, old solution) |
-| `kamerplanter_harvest` | Harvest notification |
-| `kamerplanter_ipm_alert` | Pest/disease alert |
-| `kamerplanter_sensor_alert` | Sensor offline/threshold |
-| `kamerplanter_task_due` | Task due |
-| `kamerplanter_weather_alert` | Weather warning |
-| `kamerplanter_seasonal` | Seasonal reminder |
+
+The Kamerplanter backend itself fires `kamerplanter_notification` for every notification when its Home Assistant channel is set up.
 
 ## Custom Lovelace cards
 

@@ -5,11 +5,14 @@ audience:
   - self-hosting-admin
 content_mode: reference
 track: user-docs
-last_updated: 2026-07-23
+last_updated: 2026-12-27
 ---
 # Services
 
-Die Integration stellt 5 Services bereit. Nutze diese Services in Automationen, Scripts und der Entwicklerkonsole.
+Die Integration stellt 8 Services bereit. Nutze diese Services in Automationen, Scripts und der Entwicklerkonsole.
+
+!!! note "Entity-IDs sind Beispiele"
+    Home Assistant bildet die Entity-IDs aus dem Gerätenamen und dem Namen der Entity in deiner HA-Sprache. Deine IDs weichen deshalb von den Beispielen ab. Wähle die Entity in der Entwicklerkonsole aus, statt die ID abzutippen.
 
 ---
 
@@ -20,7 +23,7 @@ Erfasst ein Tank-Füll-Event. Der Service löst die Dosierungen aus dem aktuelle
 ```yaml
 service: kamerplanter.fill_tank
 data:
-  entity_id: sensor.kp_90639_info
+  entity_id: sensor.haupttank_tank_info  # Beispiel-ID
   fill_type: full_change
   measured_ec_ms: 1.8
   measured_ph: 6.2
@@ -30,7 +33,7 @@ data:
 | Parameter | Pflicht | Beschreibung |
 |-----------|---------|-------------|
 | `entity_id` | Ja | Tank-Info-Sensor |
-| `fill_type` | Ja | `full_change`, `top_up` oder `adjustment` |
+| `fill_type` | Nein | `full_change` (Standard), `top_up` oder `adjustment` |
 | `volume_liters` | Nein | Füllmenge in Litern |
 | `target_ec_ms` | Nein | Ziel-EC-Wert (mS/cm) einer Korrektur |
 | `target_ph` | Nein | Ziel-pH-Wert einer Korrektur |
@@ -50,7 +53,7 @@ Erfasst ein Gießereignis für einen Düngekanal. Der Service löst die Dosierun
 ```yaml
 service: kamerplanter.water_channel
 data:
-  entity_id: sensor.kp_12345_giesswasser_mix
+  entity_id: sensor.northern_lights_giesswasser  # Beispiel-ID
   volume_liters: 2.5
   application_method: drench
   measured_ec_ms: 1.6
@@ -92,7 +95,7 @@ data:
 | Parameter | Pflicht | Beschreibung |
 |-----------|---------|-------------|
 | `notification_key` | Ja | Key der Benachrichtigung |
-| `action` | Ja | `confirmed` bestätigt die Pflege. `skipped` verwirft nur die Benachrichtigung |
+| `action` | Nein | `confirmed` (Standard) bestätigt die Pflege. `skipped` verwirft nur die Benachrichtigung |
 
 !!! warning "`skipped` überspringt keine Aufgabe"
     Mit `skipped` bleibt die Pflege-Aufgabe offen und fällig. Um eine Aufgabe wirklich zu überspringen, nutze [`skip_task`](#kamerplanterskip_task).
@@ -129,8 +132,11 @@ Markiert eine Kamerplanter-Aufgabe als abgeschlossen. Gleiche Parameter wie [`st
 ```yaml
 service: kamerplanter.complete_task
 data:
-  entity_id: todo.kp_tasks
+  entity_id: sensor.kamerplanter_naechste_bewasserung  # Beispiel-ID, Entity mit `task_key`-Attribut
 ```
+
+!!! warning "Aufgaben mit Foto-Pflicht"
+    Verlangt eine Aufgabe ein Foto, bricht der Service mit einer Fehlermeldung ab. Home Assistant kann kein Foto hochladen. Schließe die Aufgabe dann in Kamerplanter ab.
 
 ---
 

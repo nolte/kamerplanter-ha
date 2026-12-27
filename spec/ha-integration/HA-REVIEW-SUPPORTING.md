@@ -278,6 +278,8 @@ Keine — REQ-015 API ist fuer HA vollstaendig. Der iCal-Endpoint mit Token-Auth
 **Bereits spezifiziert in HA-CUSTOM-INTEGRATION.md:**
 - `sensor.kp_{plant}_next_watering` — Naechste Giess-Erinnerung aus `GET /care-reminders/` (HA-003), gepollt via `PlantCoordinator` alle 300s
 
+> **Stand 2026-12-27:** Ersetzt durch den Sensor `days_until_watering` pro Pflanze (Attribut `next_watering_date`). Der Termin ist der Faelligkeitstag der offenen Giess-Aufgabe (TaskCoordinator), sonst der naechste Termin aus dem Giessplan des aktiven Runs (RunCoordinator). `GET /care-reminders/` wird dafuer nicht gelesen.
+
 **Fehlende Entities:**
 - `sensor.kp_{plant}_care_style` — Aktueller Care-Style (tropical/succulent/orchid/...) als Attribut oder eigener Sensor. Fuer HA-Automationen: "Wenn care_style == cactus → Bewaesserung nur alle 21 Tage".
 - `sensor.kp_{plant}_watering_interval` — Effektives Giessintervall (inkl. saisonaler Anpassung + Adaptive Learning). Fuer Modus-B-Automationen: HA liest Intervall und steuert Bewaesserungsventil.

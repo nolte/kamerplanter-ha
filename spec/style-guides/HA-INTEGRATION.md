@@ -436,8 +436,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
     },
     "binary_sensor": {
       "needs_attention": { "name": "Needs Attention" },
-      "sensor_offline": { "name": "Sensor Offline" },
-      "care_overdue": { "name": "Care Overdue" }
+      "care_overdue": { "name": "Care Overdue" },
+      "harvest_safe": { "name": "Safe to Harvest" },
+      "pest_alert": { "name": "Pest Alert" },
+      "frost_forecast": { "name": "Frost Forecast" }
     },
     "button": {
       "refresh_all": { "name": "Refresh All Data" }
@@ -462,7 +464,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
       "fields": {
         "entity_id": { "name": "Tank Entity", "description": "Any tank entity." },
         "fill_type": { "name": "Fill Type", "description": "Type of fill operation." },
-        "volume_liters": { "name": "Volume", "description": "Volume in liters." }
+        "volume_liters": { "name": "Volume", "description": "Volume in liters." },
+        "target_ec_ms": { "name": "Target EC (mS/cm)", "description": "EC value to reach. An adjustment needs a target EC or a target pH." },
+        "target_ph": { "name": "Target pH", "description": "pH value to reach. An adjustment needs a target EC or a target pH." }
       }
     },
     "water_channel": {
@@ -470,20 +474,22 @@ async def async_setup_entry(hass, entry, async_add_entities):
       "description": "Record a watering event for a delivery channel.",
       "fields": {
         "entity_id": { "name": "Channel Entity", "description": "Channel mix entity." },
-        "volume_liters": { "name": "Volume", "description": "Volume in liters." }
+        "volume_liters": { "name": "Volume", "description": "Volume in liters. Leave empty for the channel volume from the nutrient plan; required if the plan defines none." }
       }
     },
     "confirm_care": {
       "name": "Confirm Care",
-      "description": "Confirm a care reminder as completed.",
+      "description": "Confirm a care reminder as completed, or only dismiss its notification. To skip a task, use skip_task.",
       "fields": {
         "notification_key": { "name": "Notification Key", "description": "Key of the notification." },
-        "action": { "name": "Action", "description": "confirmed or skipped." }
+        "action": { "name": "Action", "description": "\"Confirmed\" completes the care reminder. \"Dismissed\" (value: skipped) only dismisses the notification and leaves the care task open; use skip_task to skip a task." }
       }
     }
   }
 }
 ```
+
+Das Beispiel ist ein Auszug. Die Integration registriert 8 Services: `refresh_data`, `clear_cache`, `fill_tank`, `water_channel`, `confirm_care`, `start_task`, `complete_task` und `skip_task`. Jeder Service und jedes Feld aus `services.yaml` braucht einen Eintrag in `strings.json`.
 
 ### 7.2 icons.json
 
@@ -525,8 +531,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
     },
     "binary_sensor": {
       "needs_attention": { "default": "mdi:alert-circle" },
-      "sensor_offline": { "default": "mdi:access-point-network-off" },
-      "care_overdue": { "default": "mdi:watering-can-outline" }
+      "care_overdue": { "default": "mdi:watering-can-outline" },
+      "harvest_safe": { "default": "mdi:fruit-cherries" },
+      "pest_alert": { "default": "mdi:bug-check" },
+      "frost_forecast": { "default": "mdi:snowflake-alert" }
     },
     "button": {
       "refresh_all": { "default": "mdi:refresh" }
@@ -537,7 +545,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
     "clear_cache": { "service": "mdi:cached" },
     "fill_tank": { "service": "mdi:water-plus" },
     "water_channel": { "service": "mdi:watering-can" },
-    "confirm_care": { "service": "mdi:check-circle" }
+    "confirm_care": { "service": "mdi:check-circle" },
+    "start_task": { "service": "mdi:play-circle-outline" },
+    "complete_task": { "service": "mdi:check-circle-outline" },
+    "skip_task": { "service": "mdi:skip-next-circle-outline" }
   }
 }
 ```
@@ -551,8 +562,9 @@ from homeassistant.const import EntityCategory
 class KamerplanterRefreshButton(KamerplanterEntity, ButtonEntity):
     _attr_entity_category = EntityCategory.CONFIG
 
-# DIAGNOSTIC — Read-only Diagnose-Info
-class SensorOfflineSensor(KamerplanterEntity, BinarySensorEntity):
+# DIAGNOSTIC — Read-only Diagnose-Info (Muster; aktuell hat die Integration
+# keine DIAGNOSTIC-Entity, die frueher hier gezeigte Sensor-Offline-Entity ist entfernt)
+class ExampleDiagnosticSensor(KamerplanterEntity, BinarySensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 ```
 
@@ -685,8 +697,14 @@ class KamerplanterApi:
 
 | Exception | HTTP | HA-Mapping |
 |-----------|------|-----------|
-| `KamerplanterAuthError` | 401, 403 | → `ConfigEntryAuthFailed` |
+| `KamerplanterAuthError` | 401 | → `ConfigEntryAuthFailed` (Reauth) |
+| `KamerplanterPermissionError` | 403 | → `UpdateFailed`, **kein** Reauth: der Key ist gueltig, dem Konto fehlt die Berechtigung |
+| `KamerplanterTenantAccessError` | 403 mit Backend-Meldung „access to the requested tenant" | → Repair-Issue `tenant_access_denied_{entry_id}` + `UpdateFailed`; das Issue verschwindet beim naechsten erfolgreichen Update |
+| `KamerplanterNotFoundError` | 404 | vom Aufrufer behandelt |
+| `KamerplanterValidationError` | 422 | vom Aufrufer behandelt; `KamerplanterPhotoRequiredError` fuer Aufgaben mit Foto-Pflicht |
 | `KamerplanterConnectionError` | Netzwerk, 5xx | → `UpdateFailed` |
+
+`KamerplanterPermissionError` erbt von `KamerplanterConnectionError`, `KamerplanterTenantAccessError` von `KamerplanterPermissionError`. Ein 403 darf nie einen Reauth-Flow ausloesen: ein neuer Key fuer dasselbe Konto wuerde ebenfalls abgelehnt.
 
 ### 10.3 Session-Management
 
