@@ -33,8 +33,9 @@
       },
       "discovery_confirm": {
         "title": "Kamerplanter entdeckt",
-        "description": "Ein Kamerplanter-Backend wurde unter **{url}** gefunden (Version {version}, Modus: {mode}).\n\nMoechtest du diese Instanz einrichten?",
+        "description": "Ein Kamerplanter-Backend hat sich in deinem Netzwerk gemeldet (Version {version}, Modus: {mode}).\n\nOb es HTTPS oder einen Reverse Proxy nutzt, geht daraus nicht hervor. Die URL unten ist deshalb nur ein Vorschlag. Pruefe sie und korrigiere sie bei Bedarf.",
         "data": {
+          "url": "URL",
           "api_key": "API-Key (kp_...)"
         }
       }
@@ -174,9 +175,6 @@
     "binary_sensor": {
       "needs_attention": {
         "name": "Aufmerksamkeit erforderlich"
-      },
-      "sensor_offline": {
-        "name": "Sensor offline"
       },
       "care_overdue": {
         "name": "Pflege ueberfaellig"

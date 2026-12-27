@@ -98,7 +98,7 @@ Konfigurierbar unter **Einstellungen** > **Integrationen** > **Kamerplanter** > 
 |-------------|----------|---------|-------|
 | **Plant** | 300s | 120s | Pflanzen, Phasen, Dosierungen (steuert auch den Run-Coordinator) |
 | **Location** | 300s | 120s | Standorte, Tanks, Füllstände |
-| **Alert** | 60s | 30s | Überfällige Aufgaben, Sensor offline |
+| **Alert** | 60s | 30s | Überfällige Aufgaben |
 | **Task** | 300s | 120s | Anstehende Aufgaben |
 | **IPM** (Integrierter Pflanzenschutz) | 120s | 60s | Schädlingsdruck, Karenz (Wartezeit vor der Ernte), Erntesicherheit |
 | **Weather** | 1800s | 600s | Frostvorhersage pro Standort |
