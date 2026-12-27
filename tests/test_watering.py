@@ -93,9 +93,11 @@ def _update(entity: Any) -> Any:
     return entity
 
 
-def _plant_sensor(tasks: Any, plant: dict[str, Any] = PLANT) -> Any:
+def _plant_sensor(
+    tasks: Any, plant: dict[str, Any] = PLANT, runs: Any | None = None
+) -> Any:
     return PlantDaysUntilWateringSensor(
-        _coord([plant]), tasks, _entry(), "p1", MagicMock()
+        _coord([plant]), tasks, runs, _entry(), "p1", MagicMock()
     )
 
 
@@ -229,6 +231,59 @@ async def test_plant_sensor_follows_the_task_coordinator(hass) -> None:
 
     sensor._call_on_remove_callbacks()
     await tasks.async_shutdown()
+
+
+# --- Plant in a run with a watering schedule ---
+
+
+def _run(key: str, *dates: str, has_schedule: bool = True) -> dict[str, Any]:
+    return {
+        "key": key,
+        "_watering_schedule": {"has_schedule": has_schedule, "dates": list(dates)},
+    }
+
+
+def _in_runs(*refs: tuple[str, str]) -> dict[str, Any]:
+    return {
+        **PLANT,
+        "planting_runs": [{"key": key, "status": status} for key, status in refs],
+    }
+
+
+@pytest.mark.parametrize(
+    ("plant", "tasks", "day", "source"),
+    [
+        # No reminder exists for a plant its active run waters.
+        (_in_runs(("r1", "active")), [], 13, "run_schedule"),
+        # The earliest date of several active runs.
+        (_in_runs(("r1", "active"), ("r2", "active")), [], 12, "run_schedule"),
+        # A reminder the backend did create is its decision and wins.
+        (_in_runs(("r1", "active")), [_care_task(20)], 20, "care_task"),
+        # Not the plant's run, a finished run, a run without schedule.
+        (_in_runs(("r2", "completed")), [], None, None),
+        (_in_runs(("r3", "active")), [], None, None),
+        (dict(PLANT), [], None, None),
+    ],
+)
+def test_plant_takes_the_date_of_its_run_schedule(
+    plant: dict[str, Any],
+    tasks: list[dict[str, Any]],
+    day: int | None,
+    source: str | None,
+) -> None:
+    runs = _coord(
+        [
+            _run("r1", "2026-06-10", "2026-06-13"),
+            _run("r2", "2026-06-12"),
+            _run("r3", "2026-06-12", has_schedule=False),
+        ]
+    )
+    sensor = _update(_plant_sensor(_tasks(*tasks), plant, runs))
+
+    attrs = sensor.extra_state_attributes
+    assert attrs["next_watering_date"] == (day and f"2026-06-{day:02}")
+    assert attrs["source"] == source
+    assert sensor.native_value == (day and day - 11)
 
 
 # --- Run: watering schedule ---

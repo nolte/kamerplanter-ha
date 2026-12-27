@@ -572,6 +572,69 @@ def find_watering_task(
     )
 
 
+def _next_date(dates: Sequence[str] | None, today: date) -> str | None:
+    """Return the earliest ISO date that is not in the past."""
+    return min((d for d in dates or [] if d >= today.isoformat()), default=None)
+
+
+def run_schedule_next_dates(
+    schedule: Mapping[str, Any] | None, today: date
+) -> tuple[str | None, dict[str, dict[str, Any]]]:
+    """Return a run's next watering date and the next date of each channel.
+
+    With channel schedules the backend lists the dates per channel only and
+    leaves the top-level list empty, so both are read.
+    """
+    if not schedule or not schedule.get("has_schedule"):
+        return None, {}
+    channels = {
+        channel["channel_id"]: {
+            "label": channel.get("label") or channel["channel_id"],
+            "next_watering_date": _next_date(channel.get("dates"), today),
+        }
+        for channel in schedule.get("channel_calendars") or []
+    }
+    next_date = min(
+        filter(
+            None,
+            [
+                _next_date(schedule.get("dates"), today),
+                *(c["next_watering_date"] for c in channels.values()),
+            ],
+        ),
+        default=None,
+    )
+    return next_date, channels
+
+
+def plant_run_watering_date(
+    plant: Mapping[str, Any],
+    runs: Sequence[Mapping[str, Any]] | None,
+    today: date,
+) -> str | None:
+    """Return the next watering date of the plant's active run schedule.
+
+    The backend creates no watering reminder for a plant whose active run has
+    a watering schedule; the run's schedule is that plant's watering plan.
+    """
+    run_keys = {
+        ref.get("key")
+        for ref in plant.get("planting_runs") or []
+        if ref.get("status") == "active"
+    }
+    return min(
+        filter(
+            None,
+            (
+                run_schedule_next_dates(run.get("_watering_schedule"), today)[0]
+                for run in runs or []
+                if run.get("key") in run_keys
+            ),
+        ),
+        default=None,
+    )
+
+
 def watering_deferral_attributes(task: Mapping[str, Any] | None) -> dict[str, Any]:
     """Return why a watering was deferred as flat attributes.
 

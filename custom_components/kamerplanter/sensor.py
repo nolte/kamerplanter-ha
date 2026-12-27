@@ -39,6 +39,8 @@ from .entity import (
 )
 from .helpers import (
     find_watering_task,
+    plant_run_watering_date,
+    run_schedule_next_dates,
     method_params_volume,
     parse_backend_datetime,
     plant_display_name,
@@ -140,7 +142,7 @@ async def async_setup_entry(
                     PlantNextPhaseSensor(plant_coord, entry, key, dev),
                     PlantActiveChannelsSensor(plant_coord, entry, key, dev),
                     PlantDaysUntilWateringSensor(
-                        plant_coord, task_coord, entry, key, dev
+                        plant_coord, task_coord, run_coord, entry, key, dev
                     ),
                 ]
             )
@@ -652,8 +654,10 @@ class PlantDaysUntilWateringSensor(KpSensorBase):
 
     The date is the due day of the plant's open watering task, so it includes
     the season, the growth phase and a deferral the backend applied. It comes
-    from the task coordinator; the plant coordinator supplies the rest. Without
-    such a task there is no known date and the state is unknown.
+    from the task coordinator; the plant coordinator supplies the rest. A plant
+    watered by the schedule of its active run has no such task and takes the
+    run's next date. Without either there is no known date and the state is
+    unknown.
     """
 
     _attr_translation_key = "days_until_watering"
@@ -664,12 +668,14 @@ class PlantDaysUntilWateringSensor(KpSensorBase):
         self,
         coordinator: Any,
         task_coordinator: KamerplanterTaskCoordinator,
+        run_coordinator: Any | None,
         entry: ConfigEntry,
         key: str,
         dev: DeviceInfo,
     ) -> None:
         super().__init__(coordinator, entry, key, "days_until_watering", dev)
         self._task_coordinator = task_coordinator
+        self._run_coordinator = run_coordinator
 
     @property
     def available(self) -> bool:
@@ -677,26 +683,35 @@ class PlantDaysUntilWateringSensor(KpSensorBase):
         return super().available and self._task_coordinator.last_update_success
 
     async def async_added_to_hass(self) -> None:
-        """Follow the task coordinator as well."""
+        """Follow the task and the run coordinator as well."""
         await super().async_added_to_hass()
-        self.async_on_remove(
-            self._task_coordinator.async_add_listener(self._handle_coordinator_update)
-        )
+        for coordinator in (self._task_coordinator, self._run_coordinator):
+            if coordinator:
+                self.async_on_remove(
+                    coordinator.async_add_listener(self._handle_coordinator_update)
+                )
 
     @callback
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
         if resource:
             task = find_watering_task(self._task_coordinator.data, self._resource_key)
+            today = dt_util.now().date()
             due_on: date | None = task["_due_on"] if task else None
-            self._attr_native_value = (
-                (due_on - dt_util.now().date()).days if due_on else None
-            )
+            source = "care_task" if task else None
+            if not task and self._run_coordinator:
+                run_date = plant_run_watering_date(
+                    resource, self._run_coordinator.data, today
+                )
+                if run_date:
+                    due_on = date.fromisoformat(run_date)
+                    source = "run_schedule"
+            self._attr_native_value = (due_on - today).days if due_on else None
             self._attr_extra_state_attributes = {
                 "next_watering_date": due_on.isoformat() if due_on else None,
                 "last_watered": resource.get("_watering_last_date"),
                 "interval_days": resource.get("_watering_interval_days"),
-                "source": "care_task" if task else None,
+                "source": source,
                 **watering_deferral_attributes(task),
             }
         self.async_write_ha_state()
@@ -1188,11 +1203,6 @@ class RunNextPhaseSensor(KpSensorBase):
         self.async_write_ha_state()
 
 
-def _next_date(dates: list[str] | None, today: date) -> str | None:
-    """Return the earliest ISO date that is not in the past."""
-    return min((d for d in dates or [] if d >= today.isoformat()), default=None)
-
-
 class RunDaysUntilWateringSensor(KpSensorBase):
     """Days until next watering for a planting run."""
 
@@ -1221,26 +1231,7 @@ class RunDaysUntilWateringSensor(KpSensorBase):
 
         schedule = ws.get("schedule") or {}
         today = dt_util.now().date()
-
-        # With channel schedules the dates are listed per channel only and the
-        # top-level list is empty.
-        channels = {
-            channel["channel_id"]: {
-                "label": channel.get("label") or channel["channel_id"],
-                "next_watering_date": _next_date(channel.get("dates"), today),
-            }
-            for channel in ws.get("channel_calendars") or []
-        }
-        next_date = min(
-            filter(
-                None,
-                [
-                    _next_date(ws.get("dates"), today),
-                    *(c["next_watering_date"] for c in channels.values()),
-                ],
-            ),
-            default=None,
-        )
+        next_date, channels = run_schedule_next_dates(ws, today)
 
         self._attr_native_value = (
             (date.fromisoformat(next_date) - today).days if next_date else None
