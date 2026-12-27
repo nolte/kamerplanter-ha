@@ -92,7 +92,9 @@ def _extract_channel_volume(
 
     # 3. Parse from channel_id or label
     for text in (channel.get("channel_id", ""), channel.get("label", "")):
-        m = re.search(r"(\d+(?:\.\d+)?)\s*[lL]", text)
+        # A number followed by a volume unit as a word of its own ("60L tank"),
+        # not any digit before an "l" ("Kanal 2 links").
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(?:l|liter|litre)\b", text, re.IGNORECASE)
         if m:
             return float(m.group(1))
 

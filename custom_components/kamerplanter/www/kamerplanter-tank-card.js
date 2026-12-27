@@ -134,13 +134,16 @@ const TANK_STYLES = `
  * Rebuilt on each render so include_entities stays current with hass.states.
  * The translation key "tank_info" is also used by the older tank sensor on the
  * location device, which lacks most of what the card shows. Only the sensor on
- * the tank device always has last_fill_at (null without a fill).
+ * the tank device always has last_fill_at (null without a fill). An unavailable
+ * sensor has no attributes at all and stays on offer.
  * WP-16: Labels werden ueber den de/en-Katalog lokalisiert.
  */
 function _buildTankSchema(hass, config) {
   const tankEntities = withSavedEntities(
     findEntityIds(hass, "sensor", "tank_info").filter(
-      (id) => "last_fill_at" in (hass.states[id]?.attributes || {}),
+      (id) =>
+        hass.states[id]?.state === "unavailable" ||
+        "last_fill_at" in (hass.states[id]?.attributes || {}),
     ),
     config?.tank_entity,
   );

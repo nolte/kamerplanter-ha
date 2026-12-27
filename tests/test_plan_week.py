@@ -420,3 +420,21 @@ async def test_location_run_shows_the_same_entry(hass: HomeAssistant) -> None:
     run = location["_primary_run"]
     assert run["_current_week"] == 4
     assert [e["key"] for e in run["_current_phase_entries"]] == ["e2"]
+
+
+@pytest.mark.parametrize(
+    ("text", "volume"),
+    [
+        ("60L tank", 60.0),
+        ("Giesskanne 10 l", 10.0),
+        ("2.5 Liter", 2.5),
+        ("Kanal 2 links", None),
+        ("drip1line", None),
+        ("Phase 3 Light", None),
+    ],
+)
+def test_channel_volume_needs_a_volume_unit(text: str, volume: float | None) -> None:
+    """A digit before any "l" is not a volume."""
+    from custom_components.kamerplanter.sensor import _extract_channel_volume
+
+    assert _extract_channel_volume({"channel_id": "c", "label": text}) == volume
