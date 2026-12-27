@@ -29,30 +29,36 @@ _PHASE_STATUS_LABEL: dict[str, str] = {
     "projected": "\U0001f4c5 Projected",
 }
 
-# Phase name → emoji icon
+# Backend phase name (seeded phase sequences) → emoji icon
 _PHASE_ICON: dict[str, str] = {
-    # Core phases (REQ-003)
-    "germination": "\U0001f331",  # 🌱 seedling
-    "seedling": "\U0001f33f",  # 🌿 herb
-    "vegetative": "\U0001f33e",  # 🌾 sheaf of rice
-    "flowering": "\U0001f33a",  # 🌺 hibiscus
-    "harvest": "\u2702\ufe0f",  # ✂️ scissors
-    # Extended phases (perennial cycle)
-    "ripening": "\U0001f347",  # 🍇 grapes
-    "juvenile": "\U0001f33b",  # 🌻 sunflower (young growth)
-    "climbing": "\U0001faa2",  # 🪢 knot (climbing/twining)
-    "mature": "\U0001f333",  # 🌳 deciduous tree
-    "dormancy": "\u2744\ufe0f",  # ❄️ snowflake
-    "senescence": "\U0001f342",  # 🍂 fallen leaf
-    # Special phases
-    "flushing": "\U0001f4a7",  # 💧 droplet (nutrient flush)
-    "short_day_induction": "\U0001f319",  # 🌙 crescent moon
-    "leaf_phase": "\U0001fab4",  # 🪴 potted plant (bulb leaf growth)
-    # Post-harvest / transitions
-    "drying": "\U0001f32c\ufe0f",  # 🌬️ wind
-    "curing": "\U0001f3fa",  # 🏺 amphora
-    "pre_sowing": "\U0001f3f7\ufe0f",  # 🏷️ label (preparation)
-    "transplant": "\U0001f9f4",  # 🧴 bucket (repotting)
+    "germination": "\U0001f331",  # 🌱
+    "sprouting": "\U0001f331",  # 🌱
+    "sprout_formation": "\U0001f331",  # 🌱
+    "seedling": "\U0001f33f",  # 🌿
+    "establishment": "\U0001f33f",  # 🌿
+    "pup_establishment": "\U0001f33f",  # 🌿
+    "juvenile": "\U0001f33b",  # 🌻
+    "young_palm": "\U0001f334",  # 🌴
+    "vegetative": "\U0001f33e",  # 🌾
+    "active_growth": "\U0001f33e",  # 🌾
+    "shaft_growth": "\U0001f33e",  # 🌾
+    "leaf_phase": "\U0001fab4",  # 🪴
+    "mature": "\U0001f333",  # 🌳
+    "maintenance": "\U0001f333",  # 🌳
+    "short_day_induction": "\U0001f319",  # 🌙
+    "flowering": "\U0001f33a",  # 🌺
+    "bract_coloring": "\U0001f33a",  # 🌺
+    "fruiting": "\U0001f345",  # 🍅
+    "tuber_formation": "\U0001f954",  # 🥔
+    "ripening": "\U0001f347",  # 🍇
+    "flushing": "\U0001f4a7",  # 💧
+    "senescence": "\U0001f342",  # 🍂
+    "dormancy": "\u2744\ufe0f",  # ❄️
+    "winter_rest": "\u2744\ufe0f",  # ❄️
+    "winter_hull_change": "\u2744\ufe0f",  # ❄️
+    "rest_phase": "\U0001f4a4",  # 💤
+    "summer_rest": "\U0001f4a4",  # 💤
+    "dry_storage": "\U0001f4e6",  # 📦
 }
 
 # Task category (backend ``TaskCategory``) → emoji icon
@@ -293,12 +299,7 @@ class KamerplanterTaskCalendar(CoordinatorEntity, CalendarEntity):
             if not due_date:
                 continue
             # Prefer the coordinator-resolved readable label (issue #57).
-            raw_name = (
-                task.get("_display_name")
-                or task.get("name")
-                or task.get("title")
-                or "Task"
-            )
+            raw_name = task.get("_display_name") or task.get("name") or "Task"
             icon = _TASK_ICON.get(task.get("category") or "", "\U0001f4cc")
             name = f"{icon} {raw_name}"
             desc_parts: list[str] = []

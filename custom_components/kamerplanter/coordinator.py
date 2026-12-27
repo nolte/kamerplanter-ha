@@ -401,6 +401,15 @@ class KamerplanterPlantCoordinator(KamerplanterCoordinator):
         except Exception:  # noqa: BLE001
             plant["_phase_history"] = []
 
+        # The successor as the backend resolves it. None when the read fails,
+        # nothing follows, or the plant is driven by a phase sequence, for
+        # which the backend names no successor yet.
+        try:
+            current = await self.api.async_get_plant_current_phase(key)
+            plant["_next_phase"] = current.get("next_phase")
+        except Exception:  # noqa: BLE001
+            plant["_next_phase"] = None
+
         # Watering background data. The next watering date is not derived here: it
         # is the due date of the plant's open watering task (task coordinator).
         plant["_watering_interval_days"] = None

@@ -332,6 +332,12 @@ class KamerplanterApi:
             "GET", f"{self.api_path}/v1/plant-instances/{plant_key}/phases/history"
         )
 
+    async def async_get_plant_current_phase(self, plant_key: str) -> dict[str, Any]:
+        """Fetch the current phase snapshot, which names the next phase."""
+        return await self._request(
+            "GET", f"{self.api_path}/v1/plant-instances/{plant_key}/phases/current"
+        )
+
     async def async_get_sites(self) -> PagedList:
         """Fetch all sites (top-level locations)."""
         return await self._async_read_pages("sites")

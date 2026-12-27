@@ -195,7 +195,9 @@ def _response(status: int, body: Any) -> MagicMock:
     return context
 
 
-def _plant(method_params: dict[str, Any] | None) -> dict[str, Any]:
+def _plant(
+    method_params: dict[str, Any] | None, channel_method: str | None = None
+) -> dict[str, Any]:
     """Return a plant as the plant coordinator holds it.
 
     The plan has a second phase entry with the same channel, so reading the
@@ -227,6 +229,9 @@ def _plant(method_params: dict[str, Any] | None) -> dict[str, Any]:
                 {"channel_id": "other", "dosages": []},
                 {
                     "channel_id": "can",
+                    **(
+                        {"application_method": channel_method} if channel_method else {}
+                    ),
                     "dosages": [{"fertilizer_key": "f1", "ml_per_liter": 2.0}],
                 },
             ],
@@ -363,6 +368,46 @@ async def test_water_channel_request(hass, data, method_params, volume) -> None:
             },
         )
     ]
+
+
+@pytest.mark.parametrize(
+    ("data", "channel_method", "sent"),
+    [
+        ({}, "foliar", "foliar"),
+        ({}, "top_dress", "top_dress"),
+        # "any" describes a channel, not one application.
+        ({}, "any", "drench"),
+        ({}, None, "drench"),
+        ({"application_method": "fertigation"}, "foliar", "fertigation"),
+    ],
+)
+async def test_water_channel_logs_the_channel_method(
+    hass, data, channel_method, sent
+) -> None:
+    """Without an explicit method the channel's own one is logged."""
+    request = await _setup_http(
+        hass, plant=_plant({"method": "drench"}, channel_method=channel_method)
+    )
+
+    await _call(
+        hass,
+        SERVICE_WATER_CHANNEL,
+        {"plant_key": "p1", "channel_id": "can", "volume_liters": 1, **data},
+    )
+
+    ((_, _, payload),) = _posts(request)
+    assert payload["application_method"] == sent
+
+
+async def test_confirm_care_of_another_account_names_the_cause(hass) -> None:
+    """The backend answers 404 for a notification of another user."""
+    await _setup_http(hass, status=404, body={"message": "Notification not found"})
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(hass, SERVICE_CONFIRM_CARE, {"notification_key": "n1"})
+
+    assert err.value.translation_key == "confirm_care_not_found"
+    assert err.value.translation_placeholders == {"notification": "n1"}
 
 
 @pytest.mark.parametrize(

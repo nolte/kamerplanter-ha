@@ -197,7 +197,7 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
                     _LOGGER.exception("Unexpected error validating credentials")
                     errors["base"] = "unknown"
 
-        # Fetch available tenants (a discovery may have announced one already)
+        # Fetch available tenants
         if not errors and not self._tenants:
             try:
                 self._tenants = await api.async_get_tenants()

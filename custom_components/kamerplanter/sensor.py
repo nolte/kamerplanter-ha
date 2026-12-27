@@ -44,6 +44,7 @@ from .helpers import (
     method_params_volume,
     parse_backend_datetime,
     phase_entry_weeks,
+    phase_names_match,
     plant_display_name,
     resolve_plan_volume,
     watering_deferral_attributes,
@@ -890,7 +891,7 @@ class PlantPhaseTimelineSensor(KpSensorBase):
         if not plan or not current_phase:
             return None
         # Check phase entries for matching phase_name with week_start/week_end
-        for entry in plan.get("phase_entries", plan.get("entries", [])):
+        for entry in plan.get("phase_entries", []):
             pn = entry.get("phase_name", "")
             if pn.lower() == current_phase.lower():
                 weeks = phase_entry_weeks(entry)
@@ -903,11 +904,24 @@ class PlantPhaseTimelineSensor(KpSensorBase):
         plant: dict[str, Any],
         current_phase: str | None,
     ) -> dict[str, Any] | None:
-        """Find the next phase after current from the nutrient plan entries."""
-        plan = plant.get("_nutrient_plan")
-        if not plan or not current_phase:
+        """Name the next phase and, where the plan covers it, its planned weeks.
+
+        The name is the successor the backend resolved. When it names none, the
+        nutrient plan's next entry stands in.
+        """
+        entries = (plant.get("_nutrient_plan") or {}).get("phase_entries", [])
+        name = plant.get("_next_phase")
+        if name:
+            entry = next(
+                (e for e in entries if phase_names_match(e.get("phase_name"), name)),
+                None,
+            )
+            return {
+                "name": name,
+                "weeks": (phase_entry_weeks(entry) or None) if entry else None,
+            }
+        if not current_phase:
             return None
-        entries = plan.get("phase_entries", plan.get("entries", []))
         found_current = False
         for entry in entries:
             pn = entry.get("phase_name", "")
@@ -915,19 +929,6 @@ class PlantPhaseTimelineSensor(KpSensorBase):
                 return {"name": pn, "weeks": phase_entry_weeks(entry) or None}
             if pn.lower() == current_phase.lower():
                 found_current = True
-        # Fallback: standard phase sequence
-        _PHASES = [
-            "germination",
-            "seedling",
-            "vegetative",
-            "flowering",
-            "ripening",
-            "harvest",
-        ]
-        cp = current_phase.lower()
-        for i, p in enumerate(_PHASES):
-            if p == cp and i + 1 < len(_PHASES):
-                return {"name": _PHASES[i + 1], "weeks": None}
         return None
 
     @staticmethod
@@ -937,7 +938,7 @@ class PlantPhaseTimelineSensor(KpSensorBase):
         if not plan:
             return None
         max_week = 0
-        for entry in plan.get("phase_entries", plan.get("entries", [])):
+        for entry in plan.get("phase_entries", []):
             we = entry.get("week_end", 0)
             if we > max_week:
                 max_week = we
@@ -969,59 +970,15 @@ class PlantNextPhaseSensor(KpSensorBase):
             self._update_from_history(resource)
 
     def _update_from_history(self, plant: dict[str, Any]) -> None:
-        history = plant.get("_phase_history", [])
-        current_phase = (plant.get("current_phase") or "").lower()
+        """Show the backend's successor, else the nutrient plan's next phase.
 
-        # Find the current phase in history, then look for the next one
-        found_current = False
-        for h in history:
-            if found_current:
-                self._attr_native_value = h.get("phase_name")
-                return
-            phase_name = (h.get("phase_name") or "").lower()
-            if phase_name == current_phase and not h.get("exited_at"):
-                found_current = True
-
-        # No next phase found in history — try standard phase sequence
-        _STANDARD_PHASES = [
-            "germination",
-            "seedling",
-            "vegetative",
-            "flowering",
-            "ripening",
-            "harvest",
-        ]
-        _EXTENDED_PHASES = [
-            "germination",
-            "seedling",
-            "juvenile",
-            "vegetative",
-            "climbing",
-            "short_day_induction",
-            "leaf_phase",
-            "flowering",
-            "ripening",
-            "harvest",
-            "flushing",
-            "drying",
-            "curing",
-            "senescence",
-            "dormancy",
-        ]
-        if current_phase:
-            # Try extended phases first, fall back to standard
-            for phase_list in (_EXTENDED_PHASES, _STANDARD_PHASES):
-                try:
-                    idx = next(
-                        i for i, p in enumerate(phase_list) if p == current_phase
-                    )
-                    if idx + 1 < len(phase_list):
-                        self._attr_native_value = phase_list[idx + 1]
-                        return
-                except StopIteration:
-                    continue
-
-        self._attr_native_value = None
+        The backend names a successor only for plants with transition rules; for
+        a plant driven by a phase sequence it answers null today.
+        """
+        info = PlantPhaseTimelineSensor._resolve_next_phase(
+            plant, plant.get("current_phase")
+        )
+        self._attr_native_value = info["name"] if info else None
 
     async def async_added_to_hass(self) -> None:
         await CoordinatorEntity.async_added_to_hass(self)
@@ -2180,7 +2137,7 @@ class NextWateringSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
 
         for task in self.coordinator.data:
             category = (task.get("category") or "").lower()
-            name = (task.get("name") or task.get("title") or "").lower()
+            name = (task.get("name") or "").lower()
             is_watering = category in watering_keywords or any(
                 kw in name for kw in watering_keywords
             )

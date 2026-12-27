@@ -28,7 +28,7 @@ Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewäh
 | Tage in Phase | `days_in_phase` | Tage in aktueller Phase | `14` |
 | Naehrstoffplan | `nutrient_plan` | Name des zugewiesenen Nährplans | `Bloom Week 3` |
 | Phasen-Zeitstrahl | `phase_timeline` | Phasenverlauf mit Attributen | siehe [Templates](automations.md#phasen-attribute-per-jinja2-template) |
-| Naechste Phase | `next_phase` | Nächste geplante Phase | `ripening` |
+| Naechste Phase | `next_phase` | Nachfolger laut Backend; nennt es keinen, die nächste Phase des Nährstoffplans | `ripening` |
 | Tage bis Giessen | `days_until_watering` | Tage bis zur nächsten Bewässerung | `2` |
 | Aktive Kanaele | `active_channels` | Anzahl aktiver Düngekanäle | `2` |
 | *Name des Kanals* | `channel_mix` | Dünger im Kanal. Attribute: Menge pro Dünger (ml/L), `current_week`, `volume_liters` | `3` |

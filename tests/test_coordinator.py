@@ -136,6 +136,9 @@ def _plant_api(plants: list[dict], published: list[str] | None) -> MagicMock:
     # Enrichment methods return neutral values so _enrich_plant is a no-op.
     api.async_get_plant_nutrient_plan = AsyncMock(return_value=None)
     api.async_get_plant_phase_history = AsyncMock(return_value=[])
+    api.async_get_plant_current_phase = AsyncMock(
+        return_value={"phase": "vegetative", "next_phase": "fruiting"}
+    )
     api.async_get_care_profile = AsyncMock(return_value=None)
     api.async_get_care_history = AsyncMock(return_value=[])
     api.async_get_plant_current_dosages = AsyncMock(return_value=None)
@@ -244,3 +247,33 @@ def test_calc_current_week_counts_utc_calendar_days(freezer) -> None:
     assert _calc_current_week("2026-12-20T18:00:00+00:00") == 2
     assert _calc_current_week("2026-12-21T00:00:00+00:00") == 1
     assert _calc_current_week("2026-12-20") == 2
+
+
+async def test_plant_next_phase_comes_from_the_backend(hass) -> None:
+    """The successor is the backend's, also for phases no fixed list knew."""
+    api = _plant_api([{"key": "plant-1", "current_phase": "vegetative"}], None)
+    coord = KamerplanterPlantCoordinator(hass, _plain_entry(), api)
+
+    (plant,) = await coord._async_update_data()
+
+    assert plant["_next_phase"] == "fruiting"
+    api.async_get_plant_current_phase.assert_awaited_once_with("plant-1")
+
+
+async def test_plant_next_phase_unknown_when_the_read_fails(hass) -> None:
+    api = _plant_api([{"key": "plant-1", "current_phase": "vegetative"}], None)
+    api.async_get_plant_current_phase = AsyncMock(
+        side_effect=KamerplanterConnectionError("down")
+    )
+    coord = KamerplanterPlantCoordinator(hass, _plain_entry(), api)
+
+    (plant,) = await coord._async_update_data()
+
+    assert plant["_next_phase"] is None
+
+
+def _plain_entry() -> MagicMock:
+    entry = MagicMock()
+    entry.options = {}
+    entry.entry_id = "test"
+    return entry
