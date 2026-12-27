@@ -90,7 +90,7 @@ action:
 
 ## Actionable Care Notification
 
-Pflege-Erinnerungen mit Aktions-Buttons direkt in der Benachrichtigung — erledigt oder überspringen:
+Pflege-Erinnerungen mit Aktions-Buttons direkt in der Benachrichtigung — erledigt oder verwerfen:
 
 ```yaml
 alias: "KP: Pflege-Erinnerung"
@@ -107,7 +107,7 @@ action:
           - action: "CONFIRM_CARE_{{ trigger.event.data.notification_key }}"
             title: "Erledigt"
           - action: "SKIP_CARE_{{ trigger.event.data.notification_key }}"
-            title: "Überspringen"
+            title: "Verwerfen"
 ```
 
 !!! info "Actionable Notifications"

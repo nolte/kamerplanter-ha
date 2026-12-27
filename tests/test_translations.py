@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
+
+import pytest
+import yaml
 
 _BASE = Path(__file__).resolve().parent.parent / "custom_components" / "kamerplanter"
 
@@ -58,7 +62,14 @@ def test_service_field_translations_complete() -> None:
     """fill_tank / water_channel expose all their service fields for translation."""
     services = _load("strings.json")["services"]
     fill_fields = set(services["fill_tank"]["fields"])
-    assert {"tank_key", "measured_ec_ms", "measured_ph", "notes"} <= fill_fields
+    assert {
+        "tank_key",
+        "target_ec_ms",
+        "target_ph",
+        "measured_ec_ms",
+        "measured_ph",
+        "notes",
+    } <= fill_fields
     water_fields = set(services["water_channel"]["fields"])
     assert {
         "plant_key",
@@ -82,3 +93,54 @@ def test_photo_required_error_is_translated() -> None:
     for name in ("strings.json", "translations/en.json", "translations/de.json"):
         message = _load(name)["exceptions"]["photo_required"]["message"]
         assert "{task}" in message
+
+
+_LANGUAGE_FILES = ("strings.json", "translations/en.json", "translations/de.json")
+
+
+@pytest.mark.parametrize("name", _LANGUAGE_FILES)
+def test_service_errors_are_translated(name) -> None:
+    """Every service error exists with exactly the placeholders the code fills."""
+    exceptions = _load(name)["exceptions"]
+    expected: dict[str, set[str]] = {
+        "adjustment_target_required": set(),
+        "fill_tank_failed": {"tank", "error"},
+        "water_channel_target_required": set(),
+        "instance_not_resolved": set(),
+        "water_volume_required": {"plant", "channel"},
+        "water_channel_failed": {"plant", "error"},
+        "confirm_care_forbidden": set(),
+        "confirm_care_failed": {"notification", "error"},
+    }
+    for key, placeholders in expected.items():
+        message = exceptions[key]["message"]
+        assert set(re.findall(r"{(\w+)}", message)) == placeholders
+
+
+@pytest.mark.parametrize("name", _LANGUAGE_FILES)
+def test_selector_options_are_translated(name) -> None:
+    """Every option of a translated service selector has a label."""
+    selectors = _load(name)["selector"]
+    seen = set()
+    for service in yaml.safe_load((_BASE / "services.yaml").read_text()).values():
+        for field in service["fields"].values():
+            select = field["selector"].get("select") or {}
+            if key := select.get("translation_key"):
+                seen.add(key)
+                assert set(selectors[key]["options"]) == {
+                    option["value"] for option in select["options"]
+                }
+    assert seen == set(selectors) == {"care_action", "application_method"}
+
+
+def test_skipped_care_is_labelled_as_dismissal() -> None:
+    """The value stays ``skipped``, but the label must not promise a skip."""
+    labels = {
+        name: _load(name)["selector"]["care_action"]["options"]["skipped"]
+        for name in _LANGUAGE_FILES
+    }
+    assert labels == {
+        "strings.json": "Dismissed",
+        "translations/en.json": "Dismissed",
+        "translations/de.json": "Verworfen",
+    }

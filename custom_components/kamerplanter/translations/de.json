@@ -251,6 +251,14 @@
           "name": "Volumen",
           "description": "Volumen in Litern."
         },
+        "target_ec_ms": {
+          "name": "Ziel-EC (mS/cm)",
+          "description": "Angestrebter EC-Wert. Eine Korrektur braucht einen Ziel-EC oder einen Ziel-pH."
+        },
+        "target_ph": {
+          "name": "Ziel-pH",
+          "description": "Angestrebter pH-Wert. Eine Korrektur braucht einen Ziel-EC oder einen Ziel-pH."
+        },
         "measured_ec_ms": {
           "name": "Gemessener EC (mS/cm)",
           "description": "EC-Wert nach dem Mischen (optional)."
@@ -283,7 +291,7 @@
         },
         "volume_liters": {
           "name": "Volumen",
-          "description": "Volumen in Litern."
+          "description": "Volumen in Litern. Lass das Feld leer, um das Kanalvolumen aus dem Nährstoffplan zu verwenden; gibt der Plan keines vor, ist die Angabe nötig."
         },
         "application_method": {
           "name": "Ausbringungsmethode",
@@ -305,7 +313,7 @@
     },
     "confirm_care": {
       "name": "Pflege bestaetigen",
-      "description": "Eine Pflegeerinnerung als erledigt bestaetigen.",
+      "description": "Eine Pflegeerinnerung als erledigt bestätigen oder nur ihre Benachrichtigung verwerfen. Zum Überspringen einer Aufgabe verwende skip_task.",
       "fields": {
         "notification_key": {
           "name": "Benachrichtigungsschluessel",
@@ -313,7 +321,7 @@
         },
         "action": {
           "name": "Aktion",
-          "description": "confirmed oder skipped."
+          "description": "„Bestätigt“ erledigt die Pflegeerinnerung. „Verworfen“ (Wert: skipped) verwirft nur die Benachrichtigung, die Pflegeaufgabe bleibt offen; zum Überspringen einer Aufgabe verwende skip_task."
         }
       }
     },
@@ -375,6 +383,47 @@
   "exceptions": {
     "photo_required": {
       "message": "Die Aufgabe „{task}“ erfordert ein Foto. Home Assistant kann keines hochladen, schließe die Aufgabe daher in Kamerplanter ab."
+    },
+    "adjustment_target_required": {
+      "message": "Eine Korrektur braucht einen Ziel-EC oder einen Ziel-pH."
+    },
+    "fill_tank_failed": {
+      "message": "Tank {tank} konnte nicht befüllt werden: {error}"
+    },
+    "water_channel_target_required": {
+      "message": "Zu diesem Aufruf wurde keine Pflanze gefunden. Gib eine Kanal-Entität oder einen Pflanzen-Schlüssel an."
+    },
+    "instance_not_resolved": {
+      "message": "Es ist unklar, welche Kamerplanter-Instanz gemeint ist. Gib die Entität oder die Konfigurationseintrag-ID einer eingerichteten Instanz an."
+    },
+    "water_volume_required": {
+      "message": "Kein Gießvolumen für Pflanze {plant}, Kanal {channel}: Es wurde keines angegeben, und aus dem Nährstoffplan ließ sich keines lesen. Gib ein Volumen über 0 Liter an."
+    },
+    "water_channel_failed": {
+      "message": "Das Gießprotokoll für Pflanze {plant} konnte nicht angelegt werden: {error}"
+    },
+    "confirm_care_forbidden": {
+      "message": "Deine Kamerplanter-Rolle darf keine Pflegeerinnerungen bestätigen. Verwende einen API-Schlüssel eines Kontos mit Bearbeitungsrechten."
+    },
+    "confirm_care_failed": {
+      "message": "Die Pflege-Benachrichtigung {notification} konnte nicht verarbeitet werden: {error}"
+    }
+  },
+  "selector": {
+    "care_action": {
+      "options": {
+        "confirmed": "Bestätigt",
+        "skipped": "Verworfen"
+      }
+    },
+    "application_method": {
+      "options": {
+        "drench": "Gießen",
+        "foliar": "Blattdüngung",
+        "fertigation": "Fertigation",
+        "top_dress": "Kopfdüngung",
+        "any": "Beliebig"
+      }
     }
   },
   "issues": {

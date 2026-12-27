@@ -175,6 +175,43 @@ def resolve_plant_channel(
     return None, None
 
 
+def method_params_volume(channel: Mapping[str, Any]) -> float | None:
+    """Return the liters per watering a delivery channel's plan defines.
+
+    Only drench and foliar channels define one; fertigation and top-dress
+    parameters carry no volume.
+    """
+    params = channel.get("method_params")
+    if params:
+        vol = params.get("volume_per_feeding_liters") or params.get(
+            "volume_per_spray_liters"
+        )
+        if vol and vol > 0:
+            return float(vol)
+    return None
+
+
+def resolve_plan_volume(
+    plant: Mapping[str, Any], channel_id: str | None
+) -> float | None:
+    """Return the plan volume of a plant's channel in the current phase entry.
+
+    The current-dosages answer names the phase entry but carries no volume, so
+    it is read from that entry in the plan the plant coordinator fetched.
+    """
+    entry_key = (plant.get("_current_dosages") or {}).get("entry_key")
+    if not entry_key:
+        return None
+    plan = plant.get("_nutrient_plan") or {}
+    for phase_entry in plan.get("phase_entries") or []:
+        if phase_entry.get("key") != entry_key:
+            continue
+        for channel in phase_entry.get("delivery_channels") or []:
+            if channel.get("channel_id") == channel_id:
+                return method_params_volume(channel)
+    return None
+
+
 def resolve_entry_id(hass: HomeAssistant, call_data: dict[str, Any]) -> str | None:
     """Resolve a Kamerplanter config-entry id from service call data.
 

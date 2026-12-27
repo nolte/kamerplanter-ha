@@ -36,7 +36,7 @@ from .entity import (
     server_device_info,
     tank_device_info,
 )
-from .helpers import plant_display_name
+from .helpers import method_params_volume, plant_display_name
 
 PARALLEL_UPDATES = 0  # CoordinatorEntity — no own polling
 
@@ -67,13 +67,9 @@ def _extract_channel_volume(
     3. Parse number from channel_id or label (e.g. "tank-60l" → 60, "10L Gießkanne" → 10)
     """
     # 1. From method_params
-    params = channel.get("method_params")
-    if params:
-        vol = params.get("volume_per_feeding_liters") or params.get(
-            "volume_per_spray_liters"
-        )
-        if vol and vol > 0:
-            return float(vol)
+    plan_volume = method_params_volume(channel)
+    if plan_volume is not None:
+        return plan_volume
 
     # 2. From location tanks (for fertigation)
     method = channel.get("application_method", "")

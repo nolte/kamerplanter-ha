@@ -44,6 +44,12 @@ _LIST_PAGE_TIMEOUT = ClientTimeout(total=10)
 # the two reads then shows up in both (and is deduplicated) instead of neither.
 _OPEN_TASK_STATUSES: tuple[str, ...] = ("pending", "in_progress")
 
+# ``action_id`` per ``confirm_care`` action. The backend confirms the care
+# reminder only for the ids it knows (``confirm``, ``confirm_watering``,
+# ``done``); any other id just marks the notification read and acted, which
+# leaves the care task open.
+_CARE_ACTION_IDS: dict[str, str] = {"confirmed": "confirm", "skipped": "dismiss"}
+
 # The backend rejects completing a photo task with the generic
 # ``VALIDATION_ERROR`` code, so only the message tells the case apart.
 _PHOTO_REQUIRED_MESSAGE = "requires at least one photo"
@@ -727,12 +733,11 @@ class KamerplanterApi:
     async def async_confirm_care_reminder(
         self, notification_key: str, action: str = "confirmed"
     ) -> dict[str, Any]:
-        """Confirm a care reminder notification via actionable button."""
+        """Confirm (``confirmed``) or merely dismiss (``skipped``) a care reminder."""
         return await self._request(
             "POST",
             f"{self._tenant_prefix}/notifications/{notification_key}/act",
-            params={"action_id": f"confirm_{action}"},
-            json={"action": action},
+            params={"action_id": _CARE_ACTION_IDS[action]},
         )
 
     async def async_mark_notification_read(

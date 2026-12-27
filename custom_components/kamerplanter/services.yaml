@@ -68,6 +68,25 @@ fill_tank:
           max: 1000
           step: 0.1
           unit_of_measurement: "L"
+    target_ec_ms:
+      name: Target EC (mS/cm)
+      description: EC value to reach. An adjustment needs a target EC or a target pH.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 0.01
+          unit_of_measurement: "mS/cm"
+    target_ph:
+      name: Target pH
+      description: pH value to reach. An adjustment needs a target EC or a target pH.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 14
+          step: 0.1
     measured_ec_ms:
       name: Measured EC (mS/cm)
       description: EC value after mixing (optional).
@@ -98,25 +117,31 @@ fill_tank:
 confirm_care:
   name: Confirm Care
   description: >-
-    Confirm a care reminder as completed. Called from actionable notifications
-    of the Companion App.
+    Confirm a care reminder as completed, or only dismiss its notification.
+    Called from actionable notifications of the Companion App. To skip a task,
+    use skip_task.
   fields:
     notification_key:
       name: Notification Key
-      description: Key of the notification to confirm.
+      description: Key of the notification to confirm or dismiss.
       required: true
       example: "notif_20260321_abc123"
       selector:
         text:
     action:
       name: Action
+      description: >-
+        "Confirmed" completes the care reminder. "Dismissed" (value: skipped)
+        only dismisses the notification and leaves the care task open; use
+        skip_task to skip a task.
       default: "confirmed"
       selector:
         select:
+          translation_key: care_action
           options:
             - label: "Confirmed"
               value: "confirmed"
-            - label: "Skipped"
+            - label: "Dismissed"
               value: "skipped"
 
 start_task:
@@ -239,7 +264,9 @@ water_channel:
         text:
     volume_liters:
       name: Volume (Liters)
-      description: Watered volume. Leave empty for channel volume from nutrient plan.
+      description: >-
+        Watered volume. Leave empty for the channel volume from the nutrient plan;
+        required if the plan defines none (e.g. fertigation channels).
       required: false
       selector:
         number:
@@ -254,6 +281,7 @@ water_channel:
       default: "drench"
       selector:
         select:
+          translation_key: application_method
           options:
             - label: "Drench"
               value: "drench"
@@ -261,8 +289,10 @@ water_channel:
               value: "foliar"
             - label: "Fertigation"
               value: "fertigation"
-            - label: "Capillary"
-              value: "capillary"
+            - label: "Top Dressing"
+              value: "top_dress"
+            - label: "Any"
+              value: "any"
     measured_ec_ms:
       name: Measured EC (mS/cm)
       description: EC value of the nutrient solution (optional).
