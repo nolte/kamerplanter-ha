@@ -8,7 +8,8 @@
  *   - Kami-Phase-Maps + Label-/SVG-Aufloesung (KAMI_PHASE_SVG / PHASE_LABELS)
  *   - ha-form-Ready-Singleton (haFormReady)
  *   - Editor-Basisklasse (KamerplanterCardEditor)
- *   - Device-Entity-Aufloesung (getEntityMap / getDeviceName)
+ *   - Entity-Aufloesung (getEntityMap / getDeviceName / findEntityId(s))
+ *   - Datumsformatierung in der HA-Locale (formatDate)
  *   - i18n-Utility (pickLang / t) — Kataloge liefert WP-16 pro Card
  *
  * Auslieferung: Das Modul wird als statische Datei unter
@@ -104,24 +105,78 @@ export const KAMI_PHASE_SVG = {
   short_day_induction: "/local/kami/timeline-kami-phase-short-day-induction.svg",
 };
 
+/** Phase labels per card language, keyed by the backend's phase slug. */
 export const PHASE_LABELS = {
-  germination:         "Keimung",
-  seedling:            "Sämling",
-  vegetative:          "Vegetativ",
-  flowering:           "Blüte",
-  ripening:            "Reife",
-  harvest:             "Ernte",
-  dormancy:            "Ruhephase",
-  flush:               "Spülphase",
-  flushing:            "Spülung",
-  drying:              "Trocknung",
-  curing:              "Curing",
-  leaf_phase:          "Blattphase",
-  short_day_induction: "Kurztageinleitung",
-  juvenile:            "Juvenil",
-  climbing:            "Kletterphase",
-  mature:              "Reifephase",
-  senescence:          "Seneszenz",
+  de: {
+    germination:         "Keimung",
+    seedling:            "Sämling",
+    vegetative:          "Vegetativ",
+    flowering:           "Blüte",
+    fruiting:            "Fruchtentwicklung",
+    ripening:            "Reife",
+    harvest:             "Ernte",
+    dormancy:            "Ruhephase",
+    flush:               "Spülphase",
+    flushing:            "Spülung",
+    drying:              "Trocknung",
+    curing:              "Curing",
+    leaf_phase:          "Blattphase",
+    short_day_induction: "Kurztageinleitung",
+    juvenile:            "Juvenil",
+    climbing:            "Kletterphase",
+    mature:              "Reifephase",
+    senescence:          "Seneszenz",
+    sprouting:           "Austrieb",
+    establishment:       "Etablierung",
+    active_growth:       "Aktivwachstum",
+    maintenance:         "Erhaltungswachstum",
+    winter_rest:         "Winterruhe",
+    summer_rest:         "Sommerruhe",
+    winter_hull_change:  "Hüllblattwechsel",
+    pup_establishment:   "Kindel-Etablierung",
+    bract_coloring:      "Hochblattfärbung",
+    young_palm:          "Jungpalme",
+    shaft_growth:        "Stammwachstum",
+    rest_phase:          "Ruhephase",
+    sprout_formation:    "Austriebsbildung",
+    tuber_formation:     "Knollenbildung",
+    dry_storage:         "Trockenlager",
+  },
+  en: {
+    germination:         "Germination",
+    seedling:            "Seedling",
+    vegetative:          "Vegetative",
+    flowering:           "Flowering",
+    fruiting:            "Fruiting",
+    ripening:            "Ripening",
+    harvest:             "Harvest",
+    dormancy:            "Dormancy",
+    flush:               "Flush",
+    flushing:            "Flushing",
+    drying:              "Drying",
+    curing:              "Curing",
+    leaf_phase:          "Leaf phase",
+    short_day_induction: "Short-day induction",
+    juvenile:            "Juvenile",
+    climbing:            "Climbing",
+    mature:              "Mature",
+    senescence:          "Senescence",
+    sprouting:           "Sprouting",
+    establishment:       "Establishment",
+    active_growth:       "Active growth",
+    maintenance:         "Maintenance growth",
+    winter_rest:         "Winter rest",
+    summer_rest:         "Summer rest",
+    winter_hull_change:  "Hull change",
+    pup_establishment:   "Pup establishment",
+    bract_coloring:      "Bract coloring",
+    young_palm:          "Young palm",
+    shaft_growth:        "Shaft growth",
+    rest_phase:          "Rest phase",
+    sprout_formation:    "Sprout formation",
+    tuber_formation:     "Tuber formation",
+    dry_storage:         "Dry storage",
+  },
 };
 
 /** Resolve the Kami SVG URL for a phase, or null when unknown. */
@@ -129,10 +184,17 @@ export function kamiSvg(phase) {
   return KAMI_PHASE_SVG[(phase || "").toLowerCase()] || null;
 }
 
-/** Human-readable phase label; em-dash for an empty phase. */
-export function phaseLabel(phase) {
-  const key = (phase || "").toLowerCase();
-  return PHASE_LABELS[key] || (phase ? capitalize(phase) : "—");
+/**
+ * Phase label in the current HA language; em-dash for an empty phase. A slug
+ * without a label is shown readable ("late_bloom" → "Late bloom").
+ */
+export function phaseLabel(phase, hass) {
+  if (!phase) return "—";
+  const slug = String(phase);
+  return (
+    PHASE_LABELS[pickLang(hass)][slug.toLowerCase()] ||
+    capitalize(slug.replace(/_+/g, " ").trim())
+  );
 }
 
 /* ================================================================== *
@@ -306,20 +368,39 @@ export function getEntityMap(hass, deviceId) {
 }
 
 /**
+ * All entity IDs of a domain with the given Kamerplanter ``translation_key``.
+ *
+ * Entity IDs depend on the HA language at creation time; the translation key
+ * does not.
+ */
+export function findEntityIds(hass, domain, translationKey) {
+  return Object.values(hass?.entities || {})
+    .filter(
+      (e) =>
+        e.platform === "kamerplanter" &&
+        e.translation_key === translationKey &&
+        e.entity_id.startsWith(`${domain}.`),
+    )
+    .map((e) => e.entity_id);
+}
+
+/**
  * Find the entity ID of a Kamerplanter entity by its ``translation_key``.
  *
- * For the hub-level entities, which exist once per config entry. Entity IDs
- * depend on the HA language at creation time; the translation key does not.
- * With several config entries the first match wins. Returns null on a miss.
+ * For the hub-level entities, which exist once per config entry. With several
+ * config entries the first match wins. Returns null on a miss.
  */
 export function findEntityId(hass, domain, translationKey) {
-  const ent = Object.values(hass?.entities || {}).find(
-    (e) =>
-      e.platform === "kamerplanter" &&
-      e.translation_key === translationKey &&
-      e.entity_id.startsWith(`${domain}.`),
-  );
-  return ent ? ent.entity_id : null;
+  return findEntityIds(hass, domain, translationKey)[0] || null;
+}
+
+/**
+ * Editor choices: the matching entities plus the ones already in the config, so
+ * that opening the editor never invalidates a saved card. ``saved`` is an entity
+ * ID, a list of them, or empty.
+ */
+export function withSavedEntities(entityIds, saved) {
+  return [...new Set([...entityIds, ...[].concat(saved || []).filter(Boolean)])];
 }
 
 /** Resolve a device's display name (user override wins). */
@@ -327,6 +408,32 @@ export function getDeviceName(hass, deviceId) {
   if (!deviceId || !hass) return null;
   const dev = Object.values(hass.devices || {}).find((d) => d.id === deviceId);
   return dev ? dev.name_by_user || dev.name : null;
+}
+
+/* ================================================================== *
+ *  Locale-aware dates                                                 *
+ * ================================================================== */
+
+/**
+ * Format an ISO date or date-time in the user's HA locale. A plain date is a
+ * calendar day, so it is read as local midnight and never shifts. "" for an
+ * empty value; text that is no date is returned unchanged.
+ */
+export function formatDate(
+  hass,
+  iso,
+  options = { year: "numeric", month: "2-digit", day: "2-digit" },
+) {
+  if (!iso) return "";
+  const s = String(iso);
+  const d = new Date(s.length <= 10 ? `${s}T00:00:00` : s);
+  if (Number.isNaN(d.getTime())) return s;
+  const locale = hass?.locale?.language || hass?.language || undefined;
+  try {
+    return new Intl.DateTimeFormat(locale, options).format(d);
+  } catch (_e) {
+    return s;
+  }
 }
 
 /* ================================================================== *

@@ -374,7 +374,10 @@ class KamerplanterPlantCoordinator(KamerplanterCoordinator):
                 plant.get("current_phase"),
                 plant.get("current_phase_started_at"),
             )
-            if week is None:
+            # Only a real plan week is shown, as on a run; the fallback is not one.
+            if week is not None:
+                plant["_current_week"] = week
+            else:
                 week = _calc_current_week(plant.get("planted_on"))
             try:
                 plant[

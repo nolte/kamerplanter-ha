@@ -2,8 +2,12 @@ import {
   KamerplanterCardEditor,
   escapeHtml,
   escapeAttr,
+  findEntityIds,
   t,
+  withSavedEntities,
 } from "./kamerplanter-card-common.js";
+
+const CARD_VERSION = "1.1.0";
 
 /* ================================================================== *
  *  i18n catalog (WP-16) — card-local de/en labels                     *
@@ -128,20 +132,18 @@ const TANK_STYLES = `
 /**
  * Build tank card editor schema (UI-NFR-015 §2.3).
  * Rebuilt on each render so include_entities stays current with hass.states.
+ * The translation key "tank_info" is also used by the older tank sensor on the
+ * location device, which lacks most of what the card shows. Only the sensor on
+ * the tank device always has last_fill_at (null without a fill).
  * WP-16: Labels werden ueber den de/en-Katalog lokalisiert.
  */
-function _buildTankSchema(hass) {
-  const tankEntities = hass
-    ? Object.keys(hass.states).filter((id) => {
-        if (!id.startsWith("sensor.")) return false;
-        const s = hass.states[id];
-        // Primary: attribute check; fallback: entity_id pattern
-        return (
-          (s && s.attributes && s.attributes.tank_key !== undefined) ||
-          id.endsWith("_tank_info")
-        );
-      })
-    : [];
+function _buildTankSchema(hass, config) {
+  const tankEntities = withSavedEntities(
+    findEntityIds(hass, "sensor", "tank_info").filter(
+      (id) => "last_fill_at" in (hass.states[id]?.attributes || {}),
+    ),
+    config?.tank_entity,
+  );
   return [
     { name: "title",          label: t(CATALOG, "title_optional", hass),                    selector: { text: {} } },
     { name: "tank_entity",    label: t(CATALOG, "tank_entity", hass),   required: true,     selector: { entity: { include_entities: tankEntities } } },
@@ -173,7 +175,7 @@ class KamerplanterTankCardEditor extends KamerplanterCardEditor {
   }
 
   _schema(hass) {
-    return _buildTankSchema(hass);
+    return _buildTankSchema(hass, this._config);
   }
 }
 customElements.define("kamerplanter-tank-card-editor", KamerplanterTankCardEditor);
@@ -496,3 +498,9 @@ class KamerplanterTankCard extends HTMLElement {
 customElements.define("kamerplanter-tank-card", KamerplanterTankCard);
 window.customCards = window.customCards || [];
 window.customCards.push({ type: "kamerplanter-tank-card", name: "Kamerplanter Tank", description: "Tank-Visualisierung mit SVG, pH/EC/Temp direkt aus HA-Sensoren", preview: true });
+
+console.info(
+  `%c KAMERPLANTER-TANK-CARD %c v${CARD_VERSION} `,
+  "color: white; background: #4CAF50; font-weight: bold;",
+  "color: #4CAF50; background: white; font-weight: bold;"
+);

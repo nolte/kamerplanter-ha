@@ -19,7 +19,10 @@ from custom_components.kamerplanter.helpers import (
     phase_entry_weeks,
     resolve_plan_volume,
 )
-from custom_components.kamerplanter.sensor import PlantPhaseTimelineSensor
+from custom_components.kamerplanter.sensor import (
+    PlantChannelSensor,
+    PlantPhaseTimelineSensor,
+)
 
 from .test_backend_contract import Backend, _api, _entry
 
@@ -233,6 +236,93 @@ async def test_plant_sensor_and_volume_use_the_plan_entry(hass: HomeAssistant) -
     assert attrs["next_plan_phase"] == "flowering"
     assert attrs["next_plan_phase_weeks"] == 4
     assert resolve_plan_volume(coordinator.data[0], "drench") == 3.0
+
+
+async def _channel_attrs(
+    hass: HomeAssistant, channel: dict[str, Any], **plant: Any
+) -> dict[str, Any]:
+    """Attributes of a plant's channel sensor for a current-dosages channel."""
+    backend = _plant_backend(PLAN, **plant)
+    backend.answers["plant-instances/p1/current-dosages"] = (
+        200,
+        {"entry_key": "e3", "channels": [channel]},
+    )
+    coordinator = KamerplanterPlantCoordinator(hass, _entry(), _api(backend))
+    coordinator.data = await coordinator._async_update_data()
+    sensor = PlantChannelSensor(
+        coordinator, _entry(), "p1", MagicMock(), channel["channel_id"], "Label"
+    )
+    initial = sensor.extra_state_attributes
+    sensor.async_write_ha_state = MagicMock()
+    sensor._handle_coordinator_update()
+    # Unchanged data notifies nobody, so the first state must be complete.
+    assert sensor.extra_state_attributes == initial
+    return initial
+
+
+DOSAGES = [{"product_name": "CalMag", "ml_per_liter": 0.5}]
+
+
+async def test_plant_channel_exposes_week_and_volume(hass: HomeAssistant) -> None:
+    attrs = await _channel_attrs(
+        hass,
+        {"channel_id": "drench", "label": "Can", "dosages": DOSAGES},
+        current_phase="vegetative",
+        current_phase_started_at=_days_ago(8),
+    )
+
+    assert attrs == {
+        "plant_key": "p1",
+        "channel_id": "drench",
+        "CalMag (ml/L)": 0.5,
+        "current_week": 6,
+        "volume_liters": 3.0,
+    }
+
+
+async def test_plant_channel_volume_from_label(hass: HomeAssistant) -> None:
+    """Without a plan volume the label counts, as on the run sensor."""
+    attrs = await _channel_attrs(
+        hass,
+        {"channel_id": "tank", "label": "60L tank", "dosages": DOSAGES},
+        current_phase="vegetative",
+    )
+
+    assert attrs["volume_liters"] == 60.0
+
+
+async def test_plant_channel_omits_unknown_week_and_volume(
+    hass: HomeAssistant,
+) -> None:
+    """The weeks since planting are no plan week and are not shown as one."""
+    attrs = await _channel_attrs(
+        hass,
+        {"channel_id": "other", "label": "Other", "dosages": DOSAGES},
+        current_phase="juvenile",
+        planted_on="2026-01-01",
+    )
+
+    assert "current_week" not in attrs
+    assert "volume_liters" not in attrs
+
+
+async def test_inactive_plant_channel_has_no_dosages(hass: HomeAssistant) -> None:
+    backend = _plant_backend(
+        PLAN, current_phase="vegetative", current_phase_started_at=_days_ago(0)
+    )
+    coordinator = KamerplanterPlantCoordinator(hass, _entry(), _api(backend))
+    coordinator.data = await coordinator._async_update_data()
+
+    sensor = PlantChannelSensor(
+        coordinator, _entry(), "p1", MagicMock(), "drench", "Can"
+    )
+
+    assert sensor.native_value == 0
+    assert sensor.extra_state_attributes == {
+        "plant_key": "p1",
+        "channel_id": "drench",
+        "current_week": 5,
+    }
 
 
 # --- run path ----------------------------------------------------------------

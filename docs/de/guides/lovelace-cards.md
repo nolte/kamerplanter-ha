@@ -4,7 +4,7 @@ audience:
   - ha-end-users
 content_mode: how-to
 track: user-docs
-last_updated: 2026-06-27
+last_updated: 2026-12-27
 ---
 # Lovelace Custom Cards
 
@@ -23,7 +23,10 @@ Die Integration liefert 5 Custom Lovelace Cards mit. Sie registriert die Cards b
 
 ## Konfiguration
 
-Konfiguriere alle Cards über den Standard-HA-Editor. Du wählst die Entity im Editor aus, YAML ist also nicht nötig.
+Konfiguriere alle Cards über den Standard-HA-Editor. Du wählst das Gerät oder die Entity im Editor aus, YAML ist also nicht nötig.
+
+!!! note "Entity-IDs sind Beispiele"
+    Home Assistant bildet die Entity-IDs aus dem Gerätenamen und dem Namen der Entity in deiner HA-Sprache. Deine IDs weichen deshalb von den Beispielen ab. Wähle die Entity im Editor aus, statt die ID abzutippen.
 
 === "Plant Card"
 
@@ -31,7 +34,7 @@ Konfiguriere alle Cards über den Standard-HA-Editor. Du wählst die Entity im E
 
     ```yaml
     type: custom:kamerplanter-plant-card
-    entity: sensor.kp_northern_lights_phase
+    device_id: a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6  # Geräte-ID, im Editor ausgewählt
     ```
 
 === "Mix Card"
@@ -40,7 +43,8 @@ Konfiguriere alle Cards über den Standard-HA-Editor. Du wählst die Entity im E
 
     ```yaml
     type: custom:kamerplanter-mix-card
-    entity: sensor.kp_12345_giesswasser_mix
+    entities:
+      - sensor.northern_lights_giesswasser
     ```
 
 === "Tank Card"
@@ -49,7 +53,7 @@ Konfiguriere alle Cards über den Standard-HA-Editor. Du wählst die Entity im E
 
     ```yaml
     type: custom:kamerplanter-tank-card
-    entity: sensor.kp_90639_info
+    tank_entity: sensor.haupttank_tank_info
     ```
 
 === "Care Card"
@@ -58,7 +62,8 @@ Konfiguriere alle Cards über den Standard-HA-Editor. Du wählst die Entity im E
 
     ```yaml
     type: custom:kamerplanter-care-card
-    entity: binary_sensor.kp_care_overdue
+    upcoming_days: 3
+    interactive: true
     ```
 
 === "Houseplant Card"
@@ -67,7 +72,7 @@ Konfiguriere alle Cards über den Standard-HA-Editor. Du wählst die Entity im E
 
     ```yaml
     type: custom:kamerplanter-houseplant-card
-    entity: sensor.kp_monstera_phase
+    device_id: a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6  # Geräte-ID, im Editor ausgewählt
     ```
 
 ## Fehlerbehebung

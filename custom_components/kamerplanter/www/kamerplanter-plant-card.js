@@ -17,16 +17,19 @@
 
 import {
   KamerplanterCardEditor,
-  capitalize,
   escapeAttr,
   escapeHtml,
+  formatDate,
   getDeviceName,
   getEntityMap,
+  isUnavailableState,
   kamiSvg,
-  pickLang,
+  phaseLabel,
   safeNum,
   t,
 } from "./kamerplanter-card-common.js";
+
+const CARD_VERSION = "1.1.0";
 
 /* ================================================================== *
  *  Constants                                                          *
@@ -47,16 +50,14 @@ const CHECK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="curre
  * Card-lokaler Uebersetzungskatalog (de/en). Ersetzt alle frueher hart in der
  * Card kodierten deutschen UI-Strings. Uebersetzt via ``t(CATALOG, key, hass)``
  * aus dem gemeinsamen Modul; ``{0}``/``{1}`` sind Positions-Platzhalter.
- *
- * Die Phase-Labels liegen hier zweisprachig vor: das common-Modul liefert nur
- * deutsche Labels via ``phaseLabel()`` — englische HA-Nutzer brauchen englische
- * Phasen-Bezeichnungen, daher der card-lokale Katalog + ``phaseLabelI18n()``.
+ * Die Phasen-Bezeichnungen liefert ``phaseLabel()`` aus demselben Modul.
  */
 const CATALOG = {
   de: {
     error_no_device: "Kein Gerät konfiguriert",
     error_not_found: "Gerät nicht gefunden oder keine Entitäten",
     loading: "Wird geladen …",
+    unavailable: "Nicht verfügbar",
     default_plant_name: "Pflanze",
     stat_overall_week: "Gesamtwoche",
     stat_phase_week: "Phasenwoche",
@@ -74,7 +75,8 @@ const CATALOG = {
     day_other: "{0} Tage",
     duration_weeks_days: "{0}, {1}",
     in_this_phase: "{0} in dieser Phase",
-    has_begun: "hat begonnen ({0})",
+    has_begun: "hat begonnen",
+    has_begun_duration: "hat begonnen ({0})",
     in_weeks: "in {0}",
     next_phase_label: "Nächste Phase:",
     details_col_phase: "Phase",
@@ -88,29 +90,12 @@ const CATALOG = {
     editor_show_next_hint: "Nächste-Phase-Hinweis anzeigen",
     editor_show_stats: "Wochen- & Ernte-Statistik anzeigen",
     editor_show_details: "Phasen-Historie anzeigen",
-    // Phase-Labels (spiegelt PHASE_LABELS im common-Modul in korrektem UTF-8)
-    phase_germination: "Keimung",
-    phase_seedling: "Sämling",
-    phase_vegetative: "Vegetativ",
-    phase_flowering: "Blüte",
-    phase_ripening: "Reife",
-    phase_harvest: "Ernte",
-    phase_dormancy: "Ruhephase",
-    phase_flush: "Spülphase",
-    phase_flushing: "Spülung",
-    phase_drying: "Trocknung",
-    phase_curing: "Curing",
-    phase_leaf_phase: "Blattphase",
-    phase_short_day_induction: "Kurztageinleitung",
-    phase_juvenile: "Juvenil",
-    phase_climbing: "Kletterphase",
-    phase_mature: "Reifephase",
-    phase_senescence: "Seneszenz",
   },
   en: {
     error_no_device: "No device configured",
     error_not_found: "Device not found or no entities",
     loading: "Loading …",
+    unavailable: "Unavailable",
     default_plant_name: "Plant",
     stat_overall_week: "Overall week",
     stat_phase_week: "Phase week",
@@ -128,7 +113,8 @@ const CATALOG = {
     day_other: "{0} days",
     duration_weeks_days: "{0}, {1}",
     in_this_phase: "{0} in this phase",
-    has_begun: "has begun ({0})",
+    has_begun: "has begun",
+    has_begun_duration: "has begun ({0})",
     in_weeks: "in {0}",
     next_phase_label: "Next phase:",
     details_col_phase: "Phase",
@@ -142,47 +128,8 @@ const CATALOG = {
     editor_show_next_hint: "Show next-phase hint",
     editor_show_stats: "Show week & harvest stats",
     editor_show_details: "Show phase history",
-    phase_germination: "Germination",
-    phase_seedling: "Seedling",
-    phase_vegetative: "Vegetative",
-    phase_flowering: "Flowering",
-    phase_ripening: "Ripening",
-    phase_harvest: "Harvest",
-    phase_dormancy: "Dormancy",
-    phase_flush: "Flush",
-    phase_flushing: "Flushing",
-    phase_drying: "Drying",
-    phase_curing: "Curing",
-    phase_leaf_phase: "Leaf phase",
-    phase_short_day_induction: "Short-day induction",
-    phase_juvenile: "Juvenile",
-    phase_climbing: "Climbing",
-    phase_mature: "Mature",
-    phase_senescence: "Senescence",
   },
 };
-
-/**
- * Localized phase label for the current HA language. Falls back to a
- * capitalized raw code for phases missing from the catalog; em-dash for empty.
- */
-function phaseLabelI18n(phase, hass) {
-  if (!phase) return "—";
-  const key = String(phase).toLowerCase();
-  const table = CATALOG[pickLang(hass)] || CATALOG.en;
-  return table["phase_" + key] || capitalize(String(phase));
-}
-
-/* ================================================================== *
- *  Helpers (locale-aware date formatting)                             *
- * ================================================================== */
-
-/** Parse an ISO date/date-time string into a Date (local midnight for dates). */
-function _parseIso(iso) {
-  const s = iso.length <= 10 ? `${iso}T00:00:00` : iso;
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
 
 /* ================================================================== *
  *  CSS                                                                *
@@ -881,39 +828,6 @@ class KamerplanterPlantCard extends HTMLElement {
     return getDeviceName(this._hass, this._config.device_id);
   }
 
-  /** BCP-47 locale for Intl date formatting (HA locale wins). */
-  _dateLocale() {
-    return this._hass?.locale?.language || this._hass?.language || undefined;
-  }
-
-  /** Locale-aware full date (falls back to the raw ISO string). */
-  _fmtDate(iso) {
-    if (!iso) return "";
-    const d = _parseIso(iso);
-    if (!d) return iso;
-    try {
-      return new Intl.DateTimeFormat(this._dateLocale(), {
-        year: "numeric", month: "2-digit", day: "2-digit",
-      }).format(d);
-    } catch {
-      return iso;
-    }
-  }
-
-  /** Locale-aware short date (day + month). */
-  _fmtDateShort(iso) {
-    if (!iso) return "";
-    const d = _parseIso(iso);
-    if (!d) return iso;
-    try {
-      return new Intl.DateTimeFormat(this._dateLocale(), {
-        month: "2-digit", day: "2-digit",
-      }).format(d);
-    } catch {
-      return iso;
-    }
-  }
-
   /** Build ordered phase list from timeline attributes + standard backfill. */
   _buildPhases(tAttrs, currentPhase) {
     const phases = [];
@@ -983,7 +897,7 @@ class KamerplanterPlantCard extends HTMLElement {
     ` : "";
     const progressHtml = c.show_progress !== false ? `
         <div class="kp-progress">
-          <div class="kp-progress__header"><span class="kp-progress__phase">${escapeHtml(phaseLabelI18n("flowering", hass))}</span><span class="kp-progress__info">${escapeHtml(t(CATALOG, "day_of", hass, "28", "63"))}</span></div>
+          <div class="kp-progress__header"><span class="kp-progress__phase">${escapeHtml(phaseLabel("flowering", hass))}</span><span class="kp-progress__info">${escapeHtml(t(CATALOG, "day_of", hass, "28", "63"))}</span></div>
           <div class="kp-progress__track" role="progressbar" aria-label="${escapeAttr(t(CATALOG, "aria_progress", hass))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="44"><div class="kp-progress__fill" style="width:44%;background:#e91e63"></div></div>
           <div class="kp-progress__footer"><span class="kp-progress__pct">44%</span><span class="kp-progress__remain">${escapeHtml(t(CATALOG, "days_remaining_other", hass, "35"))}</span></div>
         </div>
@@ -991,11 +905,11 @@ class KamerplanterPlantCard extends HTMLElement {
     const timelineHtml = c.show_timeline !== false ? `
         <div class="kp-timeline-wrapper">
           <div class="kp-timeline">
-            <div class="kp-phase-pill"><div class="kp-phase-pill__dot kp-phase-pill__dot--completed" style="--dot-color:#795548" aria-hidden="true"></div><span class="kp-phase-pill__label">${escapeHtml(phaseLabelI18n("germination", hass))}</span><span class="kp-phase-pill__days">5d</span></div>
-            <div class="kp-phase-pill"><div class="kp-phase-pill__line" style="background:#8bc34a"></div><div class="kp-phase-pill__dot kp-phase-pill__dot--completed" style="--dot-color:#8bc34a" aria-hidden="true"></div><span class="kp-phase-pill__label">${escapeHtml(phaseLabelI18n("seedling", hass))}</span><span class="kp-phase-pill__days">10d</span></div>
-            <div class="kp-phase-pill"><div class="kp-phase-pill__line" style="background:#4caf50"></div><div class="kp-phase-pill__dot kp-phase-pill__dot--completed" style="--dot-color:#4caf50" aria-hidden="true"></div><span class="kp-phase-pill__label">${escapeHtml(phaseLabelI18n("vegetative", hass))}</span><span class="kp-phase-pill__days">14d</span></div>
-            <div class="kp-phase-pill"><div class="kp-phase-pill__line" style="background:#e91e63"></div><div class="kp-phase-pill__dot kp-phase-pill__dot--current" style="--dot-color:#e91e63" aria-hidden="true"></div><span class="kp-phase-pill__label">${escapeHtml(phaseLabelI18n("flowering", hass))}</span><span class="kp-phase-pill__days">28d</span></div>
-            <div class="kp-phase-pill"><div class="kp-phase-pill__line" style="background:#bdbdbd"></div><div class="kp-phase-pill__dot kp-phase-pill__dot--upcoming" style="--dot-color:#bdbdbd" aria-hidden="true"></div><span class="kp-phase-pill__label">${escapeHtml(phaseLabelI18n("harvest", hass))}</span><span class="kp-phase-pill__days">—</span></div>
+            <div class="kp-phase-pill"><div class="kp-phase-pill__dot kp-phase-pill__dot--completed" style="--dot-color:#795548" aria-hidden="true"></div><span class="kp-phase-pill__label">${escapeHtml(phaseLabel("germination", hass))}</span><span class="kp-phase-pill__days">5d</span></div>
+            <div class="kp-phase-pill"><div class="kp-phase-pill__line" style="background:#8bc34a"></div><div class="kp-phase-pill__dot kp-phase-pill__dot--completed" style="--dot-color:#8bc34a" aria-hidden="true"></div><span class="kp-phase-pill__label">${escapeHtml(phaseLabel("seedling", hass))}</span><span class="kp-phase-pill__days">10d</span></div>
+            <div class="kp-phase-pill"><div class="kp-phase-pill__line" style="background:#4caf50"></div><div class="kp-phase-pill__dot kp-phase-pill__dot--completed" style="--dot-color:#4caf50" aria-hidden="true"></div><span class="kp-phase-pill__label">${escapeHtml(phaseLabel("vegetative", hass))}</span><span class="kp-phase-pill__days">14d</span></div>
+            <div class="kp-phase-pill"><div class="kp-phase-pill__line" style="background:#e91e63"></div><div class="kp-phase-pill__dot kp-phase-pill__dot--current" style="--dot-color:#e91e63" aria-hidden="true"></div><span class="kp-phase-pill__label">${escapeHtml(phaseLabel("flowering", hass))}</span><span class="kp-phase-pill__days">28d</span></div>
+            <div class="kp-phase-pill"><div class="kp-phase-pill__line" style="background:#bdbdbd"></div><div class="kp-phase-pill__dot kp-phase-pill__dot--upcoming" style="--dot-color:#bdbdbd" aria-hidden="true"></div><span class="kp-phase-pill__label">${escapeHtml(phaseLabel("harvest", hass))}</span><span class="kp-phase-pill__days">—</span></div>
           </div>
         </div>
     ` : "";
@@ -1104,26 +1018,32 @@ class KamerplanterPlantCard extends HTMLElement {
     const daysObj      = ents["days_in_phase"];
     const tAttrs       = timelineObj ? timelineObj.attributes : {};
 
-    const currentPhase = phaseObj?.state
+    // "unknown" / "unavailable" are no values and must not be printed as such.
+    const valueOf = (obj) => (isUnavailableState(obj?.state) ? null : obj.state);
+
+    const currentPhase = valueOf(phaseObj)
       || tAttrs.current_phase_name
-      || (timelineObj ? timelineObj.state : null)
-      || "\u2014";
-    const nextPhase    = nextPhaseObj?.state;
-    const daysInPhase  = tAttrs.days_in_phase ?? daysObj?.state;
-    const nutrientPlan = nutrientObj?.state;
+      || valueOf(timelineObj);
+    const nextPhase    = valueOf(nextPhaseObj);
+    const daysInPhase  = tAttrs.days_in_phase ?? valueOf(daysObj);
+    const nutrientPlan = valueOf(nutrientObj);
+    const unavailable  = (phaseObj || timelineObj)?.state === "unavailable";
     const plantName    = this._config.title || this._getDeviceName()
       || t(CATALOG, "default_plant_name", this._hass);
 
     /* Header */
     const headerSvg = kamiSvg(currentPhase);
     $("headerVisual").innerHTML = headerSvg
-      ? `<img class="kp-header__kami" src="${headerSvg}" alt="${escapeAttr(phaseLabelI18n(currentPhase, this._hass))}" />`
+      ? `<img class="kp-header__kami" src="${headerSvg}" alt="${escapeAttr(phaseLabel(currentPhase, this._hass))}" />`
       : `<span class="kp-header__icon" aria-hidden="true">\uD83C\uDF31</span>`;
 
     $("plantName").textContent = plantName;
 
     const planEl = $("planBadge");
-    if (nutrientPlan && nutrientPlan !== "None" && nutrientPlan !== "unknown") {
+    if (unavailable) {
+      planEl.textContent = t(CATALOG, "unavailable", this._hass);
+      planEl.hidden = false;
+    } else if (nutrientPlan && nutrientPlan !== "None") {
       planEl.textContent = nutrientPlan;
       planEl.hidden = false;
     } else {
@@ -1131,7 +1051,7 @@ class KamerplanterPlantCard extends HTMLElement {
     }
 
     const daysEl = $("daysBadge");
-    if (daysInPhase != null && daysInPhase !== "unknown") {
+    if (daysInPhase != null) {
       daysEl.innerHTML = `${escapeHtml(String(daysInPhase))}<small>d</small>`;
       daysEl.hidden = false;
     } else {
@@ -1294,7 +1214,7 @@ class KamerplanterPlantCard extends HTMLElement {
 
       return `
         <div class="kp-progress__header">
-          <span class="kp-progress__phase">${escapeHtml(phaseLabelI18n(currentPhase, this._hass))}</span>
+          <span class="kp-progress__phase">${escapeHtml(phaseLabel(currentPhase, this._hass))}</span>
           <span class="kp-progress__info">${escapeHtml(infoText)}</span>
         </div>
         <div class="kp-progress__track" role="progressbar" aria-label="${ariaLabel}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Number(pct)}">
@@ -1320,7 +1240,7 @@ class KamerplanterPlantCard extends HTMLElement {
 
       return `
         <div class="kp-progress__header">
-          <span class="kp-progress__phase">${escapeHtml(phaseLabelI18n(currentPhase, this._hass))}</span>
+          <span class="kp-progress__phase">${escapeHtml(phaseLabel(currentPhase, this._hass))}</span>
           <span class="kp-progress__info">${escapeHtml(t(CATALOG, "day_n", this._hass, safeNum(daysInPhase)))}</span>
         </div>
         <div class="kp-progress__track" role="progressbar" aria-label="${ariaLabel}" aria-valuemin="0" aria-valuemax="100" aria-valuetext="${escapeAttr(inPhaseText)}">
@@ -1343,24 +1263,28 @@ class KamerplanterPlantCard extends HTMLElement {
     const weeksUntilNext = tAttrs.weeks_until_next_phase;
 
     if (nextPlanPhase != null && weeksUntilNext != null) {
-      const label = phaseLabelI18n(nextPlanPhase, this._hass);
+      const label = phaseLabel(nextPlanPhase, this._hass);
       const nKami = kamiSvg(nextPlanPhase);
       const kamiImg = nKami
         ? `<img class="kp-next__kami" src="${nKami}" alt="" aria-hidden="true" />`
         : `<span class="kp-next__arrow" aria-hidden="true">\u2192</span>`;
 
       if (weeksUntilNext === 0) {
-        const weeksPhrase = t(CATALOG, nextPhaseWeeks === 1 ? "week_one" : "week_other", this._hass, safeNum(nextPhaseWeeks));
-        return `${kamiImg}<span><strong>${escapeHtml(label)}</strong> ${escapeHtml(t(CATALOG, "has_begun", this._hass, weeksPhrase))}</span>`;
+        const begunText = nextPhaseWeeks
+          ? t(CATALOG, "has_begun_duration", this._hass,
+              t(CATALOG, nextPhaseWeeks === 1 ? "week_one" : "week_other", this._hass, safeNum(nextPhaseWeeks)))
+          : t(CATALOG, "has_begun", this._hass);
+        return `${kamiImg}<span><strong>${escapeHtml(label)}</strong> ${escapeHtml(begunText)}</span>`;
       }
       const weeksPhrase = t(CATALOG, weeksUntilNext === 1 ? "week_one" : "week_other", this._hass, safeNum(weeksUntilNext));
       return `${kamiImg}<span><strong>${escapeHtml(label)}</strong> ${escapeHtml(t(CATALOG, "in_weeks", this._hass, weeksPhrase))}</span>`;
     }
 
-    /* Fallback: simple next_phase sensor */
-    if (nextPhase && nextPhase !== "None" && nextPhase !== "unknown") {
-      const label = phaseLabelI18n(nextPhase, this._hass);
-      const nSvg = kamiSvg(nextPhase);
+    /* Without a planned duration only the name is known: plan, else sensor. */
+    const nextName = nextPlanPhase || nextPhase;
+    if (nextName && nextName !== "None") {
+      const label = phaseLabel(nextName, this._hass);
+      const nSvg = kamiSvg(nextName);
       const visual = nSvg
         ? `<img class="kp-next__kami" src="${nSvg}" alt="" aria-hidden="true" />`
         : `<span class="kp-next__arrow" aria-hidden="true">\u2192</span>`;
@@ -1407,8 +1331,8 @@ class KamerplanterPlantCard extends HTMLElement {
             ${marker}
           </div>
           <div class="kp-step__body">
-            <span class="kp-step__name">${escapeHtml(phaseLabelI18n(p.name, this._hass))}</span>
-            ${dateStr ? `<span class="kp-step__date">${escapeHtml(this._fmtDateShort(dateStr))}</span>` : ""}
+            <span class="kp-step__name">${escapeHtml(phaseLabel(p.name, this._hass))}</span>
+            ${dateStr ? `<span class="kp-step__date">${escapeHtml(formatDate(this._hass, dateStr, { month: "2-digit", day: "2-digit" }))}</span>` : ""}
             ${p.days != null ? `<span class="kp-step__duration">${safeNum(p.days)}d</span>` : ""}
           </div>
         </div>
@@ -1426,9 +1350,9 @@ class KamerplanterPlantCard extends HTMLElement {
         <div class="kp-details__row${isCur ? " kp-details__row--current" : ""}">
           <span class="kp-details__phase">
             ${svg ? `<img src="${svg}" alt="" aria-hidden="true" />` : ""}
-            ${escapeHtml(phaseLabelI18n(p.name, this._hass))}
+            ${escapeHtml(phaseLabel(p.name, this._hass))}
           </span>
-          <span class="kp-details__date">${escapeHtml(this._fmtDate(p.started || p.date || ""))}</span>
+          <span class="kp-details__date">${escapeHtml(formatDate(this._hass, p.started || p.date))}</span>
           <span class="kp-details__days">${p.days != null ? `${safeNum(p.days)}d` : "\u2014"}</span>
         </div>
       `;
@@ -1456,3 +1380,9 @@ window.customCards.push({
   preview: true,
   documentationURL: "https://kamerplanter.readthedocs.io/de/latest/guides/home-assistant-integration/",
 });
+
+console.info(
+  `%c KAMERPLANTER-PLANT-CARD %c v${CARD_VERSION} `,
+  "color: white; background: #4CAF50; font-weight: bold;",
+  "color: #4CAF50; background: white; font-weight: bold;"
+);

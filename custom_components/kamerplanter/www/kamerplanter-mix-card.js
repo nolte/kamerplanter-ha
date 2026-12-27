@@ -2,9 +2,13 @@ import {
   KamerplanterCardEditor,
   escapeAttr,
   escapeHtml,
+  findEntityIds,
   isUnavailableState,
   t,
+  withSavedEntities,
 } from "./kamerplanter-card-common.js";
+
+const CARD_VERSION = "1.1.0";
 
 /* ================================================================== *
  *  i18n catalog (WP-16) — card-local de/en labels                     *
@@ -110,12 +114,11 @@ const MIX_STYLES = `
  * with native Add/Remove/Reorder, no manual list management needed
  * (UI-NFR-015 §2.7). Labels are localized via the card catalog (WP-16).
  */
-function _buildMixSchema(hass) {
-  const mixEntities = hass
-    ? Object.keys(hass.states).filter(
-        (id) => id.startsWith("sensor.kp_") && id.endsWith("_mix")
-      )
-    : [];
+function _buildMixSchema(hass, config) {
+  const mixEntities = withSavedEntities(
+    findEntityIds(hass, "sensor", "channel_mix"),
+    config?.entities,
+  );
   return [
     { name: "title", label: t(CATALOG, "editor_title", hass), selector: { text: {} } },
     { name: "entities", label: t(CATALOG, "editor_channels", hass), required: true,
@@ -133,7 +136,7 @@ class KamerplanterMixCardEditor extends KamerplanterCardEditor {
   }
 
   _schema(hass) {
-    return _buildMixSchema(hass);
+    return _buildMixSchema(hass, this._config);
   }
 }
 customElements.define("kamerplanter-mix-card-editor", KamerplanterMixCardEditor);
@@ -174,6 +177,9 @@ class KamerplanterMixCard extends HTMLElement {
     // time (config hint) instead of throwing, so the card-picker gallery — which
     // sets `this.preview` only AFTER setConfig — is never broken.
     this._config = config;
+    // The hass setter only renders on state changes, so an entity picked in the
+    // editor would otherwise not show up until its next state change.
+    if (this._hass) this._render();
   }
 
   getCardSize() { return 3; }
@@ -370,3 +376,9 @@ class KamerplanterMixCard extends HTMLElement {
 customElements.define("kamerplanter-mix-card", KamerplanterMixCard);
 window.customCards = window.customCards || [];
 window.customCards.push({ type: "kamerplanter-mix-card", name: "Kamerplanter Mix Rezept", description: "Dünger-Dosierungen mit ml/L, Tank/Kanne oder freier Menge", preview: true });
+
+console.info(
+  `%c KAMERPLANTER-MIX-CARD %c v${CARD_VERSION} `,
+  "color: white; background: #4CAF50; font-weight: bold;",
+  "color: #4CAF50; background: white; font-weight: bold;"
+);
