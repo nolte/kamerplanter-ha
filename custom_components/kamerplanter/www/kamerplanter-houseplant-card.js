@@ -5,12 +5,13 @@
  * Shows: Kami phase visual, watering status (days until/overdue),
  * nutrient plan info with current dosages.
  *
- * Data sources (per-device sensors):
- *   - sensor.kp_{slug}_phase
- *   - sensor.kp_{slug}_days_in_phase
- *   - sensor.kp_{slug}_days_until_watering
- *   - sensor.kp_{slug}_nutrient_plan
- *   - sensor.kp_{slug}_active_channels
+ * Data sources: the sensors of the configured device, found by translation key
+ * (entity IDs depend on the HA language):
+ *   - phase
+ *   - days_in_phase
+ *   - days_until_watering
+ *   - nutrient_plan
+ *   - active_channels
  *
  * Configuration:
  *   type: custom:kamerplanter-houseplant-card
@@ -22,19 +23,18 @@
 
 import {
   KamerplanterCardEditor,
-  capitalize,
   escapeAttr,
   escapeHtml,
+  formatDate,
   getDeviceName,
   getEntityMap,
   isUnavailableState,
   kamiSvg,
   phaseLabel,
-  pickLang,
   t,
 } from "./kamerplanter-card-common.js";
 
-const CARD_VERSION_HP = "1.0.0";
+const CARD_VERSION_HP = "1.1.0";
 
 /* ================================================================== *
  *  Localization (WP-16) — card-local de/en catalog                    *
@@ -96,37 +96,6 @@ const CATALOG = {
     editor_show_fertilizer: "Show fertilizer info",
   },
 };
-
-// EN phase labels — the shared phaseLabel() returns German only, so mirror the
-// common PHASE_LABELS map in English and pick language-dependent (WP-16).
-const PHASE_LABELS_EN = {
-  germination: "Germination",
-  seedling: "Seedling",
-  vegetative: "Vegetative",
-  flowering: "Flowering",
-  ripening: "Ripening",
-  harvest: "Harvest",
-  dormancy: "Dormancy",
-  flush: "Flush",
-  flushing: "Flushing",
-  drying: "Drying",
-  curing: "Curing",
-  leaf_phase: "Leaf phase",
-  short_day_induction: "Short-day induction",
-  juvenile: "Juvenile",
-  climbing: "Climbing",
-  mature: "Mature",
-  senescence: "Senescence",
-};
-
-/** Language-dependent phase label: German via shared phaseLabel(), English via
- *  the card-local map. Em-dash for an empty phase. */
-function localizedPhase(phase, hass) {
-  if (!phase) return "—";
-  if (pickLang(hass) === "de") return phaseLabel(phase);
-  const key = String(phase).toLowerCase();
-  return PHASE_LABELS_EN[key] || capitalize(phase);
-}
 
 /* ================================================================== *
  *  Styles                                                             *
@@ -533,7 +502,7 @@ class KamerplanterHouseplantCard extends HTMLElement {
         </div>
     ` : "";
 
-    const previewPhase = `${localizedPhase("vegetative", this._hass)} \u2014 ${this._t("phase_day", 45)}`;
+    const previewPhase = `${phaseLabel("vegetative", this._hass)} \u2014 ${this._t("phase_day", 45)}`;
 
     this.shadowRoot.innerHTML = `
       <style>${HP_STYLES}</style>
@@ -601,7 +570,7 @@ class KamerplanterHouseplantCard extends HTMLElement {
     const plantName    = this._config.title || this._getDeviceName() || this._t("plant");
 
     // Build HTML
-    const phaseText = localizedPhase(currentPhase, this._hass);
+    const phaseText = phaseLabel(currentPhase, this._hass);
     const kamiUrl = kamiSvg(currentPhase);
     const kamiHtml = kamiUrl
       ? `<img class="hp-header__kami" src="${kamiUrl}" alt="${escapeAttr(this._t("kami_alt", phaseText))}" />`
@@ -639,9 +608,10 @@ class KamerplanterHouseplantCard extends HTMLElement {
       const daysUntil = !isUnavailableState(rawState)
         ? parseInt(rawState, 10) : null;
       const attrs = waterObj?.attributes || {};
-      const nextDate = attrs.next_watering_date;
-      const lastDate = attrs.last_watered;
-      const interval = attrs.interval_days;
+      const nextDate = formatDate(this._hass, attrs.next_watering_date);
+      const lastDate = formatDate(this._hass, attrs.last_watered);
+      // The interval is the care profile's; a run schedule does not follow it.
+      const interval = attrs.source === "run_schedule" ? null : attrs.interval_days;
 
       let statusClass = "hp-watering--ok";
       let statusIcon = "mdi:watering-can";

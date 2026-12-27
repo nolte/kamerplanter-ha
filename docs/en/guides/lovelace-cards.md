@@ -4,7 +4,7 @@ audience:
   - ha-end-users
 content_mode: how-to
 track: user-docs
-last_updated: 2026-06-27
+last_updated: 2026-12-27
 ---
 # Lovelace Custom Cards
 
@@ -23,7 +23,10 @@ The integration ships with 5 custom Lovelace cards. It registers them for you du
 
 ## Configuration
 
-Configure all cards via the standard HA editor. You pick the entity in the editor, so no YAML is required.
+Configure all cards via the standard HA editor. You pick the device or entity in the editor, so no YAML is required.
+
+!!! note "Entity IDs are examples"
+    Home Assistant builds entity IDs from the device name and the entity name in your HA language. Your IDs therefore differ from the examples. Pick the entity in the editor instead of typing the ID.
 
 === "Plant Card"
 
@@ -31,7 +34,7 @@ Configure all cards via the standard HA editor. You pick the entity in the edito
 
     ```yaml
     type: custom:kamerplanter-plant-card
-    entity: sensor.kp_northern_lights_phase
+    device_id: a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6  # device ID, picked in the editor
     ```
 
 === "Mix Card"
@@ -40,7 +43,8 @@ Configure all cards via the standard HA editor. You pick the entity in the edito
 
     ```yaml
     type: custom:kamerplanter-mix-card
-    entity: sensor.kp_12345_giesswasser_mix
+    entities:
+      - sensor.northern_lights_drip_a
     ```
 
 === "Tank Card"
@@ -49,7 +53,7 @@ Configure all cards via the standard HA editor. You pick the entity in the edito
 
     ```yaml
     type: custom:kamerplanter-tank-card
-    entity: sensor.kp_90639_info
+    tank_entity: sensor.main_tank_tank_info
     ```
 
 === "Care Card"
@@ -58,7 +62,8 @@ Configure all cards via the standard HA editor. You pick the entity in the edito
 
     ```yaml
     type: custom:kamerplanter-care-card
-    entity: binary_sensor.kp_care_overdue
+    upcoming_days: 3
+    interactive: true
     ```
 
 === "Houseplant Card"
@@ -67,7 +72,7 @@ Configure all cards via the standard HA editor. You pick the entity in the edito
 
     ```yaml
     type: custom:kamerplanter-houseplant-card
-    entity: sensor.kp_monstera_phase
+    device_id: a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6  # device ID, picked in the editor
     ```
 
 ## Troubleshooting

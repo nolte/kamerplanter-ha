@@ -45,6 +45,7 @@ from .helpers import (
     parse_backend_datetime,
     phase_entry_weeks,
     plant_display_name,
+    resolve_plan_volume,
     watering_deferral_attributes,
 )
 
@@ -91,7 +92,9 @@ def _extract_channel_volume(
 
     # 3. Parse from channel_id or label
     for text in (channel.get("channel_id", ""), channel.get("label", "")):
-        m = re.search(r"(\d+(?:\.\d+)?)\s*[lL]", text)
+        # A number followed by a volume unit as a word of its own ("60L tank"),
+        # not any digit before an "l" ("Kanal 2 links").
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(?:l|liter|litre)\b", text, re.IGNORECASE)
         if m:
             return float(m.group(1))
 
@@ -180,14 +183,10 @@ async def async_setup_entry(
                     if uid in known_plant_channels:
                         continue
                     ch_label = channel.get("label", ch_id)
-                    dosages = {
-                        d.get("product_name", d.get("fertilizer_key", "?")): d.get(
-                            "ml_per_liter"
-                        )
+                    if any(
+                        d.get("ml_per_liter") is not None
                         for d in channel.get("dosages", [])
-                        if d.get("ml_per_liter") is not None
-                    }
-                    if dosages:
+                    ):
                         known_plant_channels.add(uid)
                         new_entities.append(
                             PlantChannelSensor(
@@ -197,7 +196,6 @@ async def async_setup_entry(
                                 dev,
                                 ch_id,
                                 ch_label,
-                                dosages,
                             )
                         )
         return new_entities
@@ -548,18 +546,44 @@ class PlantChannelSensor(KpSensorBase):
         dev: DeviceInfo,
         channel_id: str,
         channel_label: str,
-        dosages: dict[str, float],
     ) -> None:
         suffix = _slugify_label(channel_id)
         super().__init__(coordinator, entry, key, f"{suffix}_mix", dev)
         self._attr_name = channel_label
         self._channel_id = channel_id
-        self._attr_native_value = len(dosages)
-        self._attr_extra_state_attributes = {
-            "plant_key": key,
-            "channel_id": channel_id,
-            **{f"{name} (ml/L)": val for name, val in dosages.items()},
+        resource = self._find_resource()
+        if resource:
+            self._update_from_dosages(resource)
+
+    def _update_from_dosages(self, plant: dict[str, Any]) -> None:
+        """Set the dosages, plan week and volume (names as in RunChannelSensor)."""
+        channels = (plant.get("_current_dosages") or {}).get("channels", [])
+        channel = next(
+            (c for c in channels if c.get("channel_id") == self._channel_id), None
+        )
+        attrs: dict[str, Any] = {
+            "plant_key": self._resource_key,
+            "channel_id": self._channel_id,
         }
+        dosages: dict[str, float] = {}
+        if channel:
+            dosages = {
+                d.get("product_name", d.get("fertilizer_key", "?")): d["ml_per_liter"]
+                for d in channel.get("dosages", [])
+                if d.get("ml_per_liter") is not None
+            }
+            attrs |= {f"{name} (ml/L)": val for name, val in dosages.items()}
+            # The dosages answer has no volume parameters, so the plan comes first.
+            volume = resolve_plan_volume(
+                plant, self._channel_id
+            ) or _extract_channel_volume(channel)
+            if volume:
+                attrs["volume_liters"] = volume
+        week = plant.get("_current_week")
+        if week is not None:
+            attrs["current_week"] = week
+        self._attr_native_value = len(dosages)
+        self._attr_extra_state_attributes = attrs
 
     async def async_added_to_hass(self) -> None:
         """Skip string-based restore — coordinator data takes precedence."""
@@ -569,31 +593,7 @@ class PlantChannelSensor(KpSensorBase):
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
         if resource:
-            dosage_data = resource.get("_current_dosages")
-            if dosage_data and isinstance(dosage_data, dict):
-                for channel in dosage_data.get("channels", []):
-                    ch_id = channel.get("channel_id", "")
-                    if ch_id == self._channel_id:
-                        dosages = {
-                            d.get("product_name", d.get("fertilizer_key", "?")): d.get(
-                                "ml_per_liter"
-                            )
-                            for d in channel.get("dosages", [])
-                            if d.get("ml_per_liter") is not None
-                        }
-                        self._attr_native_value = len(dosages)
-                        self._attr_extra_state_attributes = {
-                            "plant_key": self._resource_key,
-                            "channel_id": self._channel_id,
-                            **{f"{name} (ml/L)": val for name, val in dosages.items()},
-                        }
-                        self.async_write_ha_state()
-                        return
-            self._attr_native_value = 0
-            self._attr_extra_state_attributes = {
-                "plant_key": self._resource_key,
-                "channel_id": self._channel_id,
-            }
+            self._update_from_dosages(resource)
         self.async_write_ha_state()
 
 
@@ -872,9 +872,9 @@ class PlantPhaseTimelineSensor(KpSensorBase):
                 next_info = self._resolve_next_phase(plant, current)
                 if next_info:
                     attrs["next_plan_phase"] = next_info["name"]
-                    attrs["next_plan_phase_weeks"] = next_info.get("weeks", 0)
-                    remaining_weeks = attrs.get("phase_remaining_weeks", 0)
-                    attrs["weeks_until_next_phase"] = remaining_weeks
+                    # Without a planned duration both are None, not "0 weeks".
+                    attrs["next_plan_phase_weeks"] = next_info["weeks"]
+                    attrs["weeks_until_next_phase"] = attrs.get("phase_remaining_weeks")
 
             except (ValueError, TypeError):
                 pass
@@ -912,7 +912,7 @@ class PlantPhaseTimelineSensor(KpSensorBase):
         for entry in entries:
             pn = entry.get("phase_name", "")
             if found_current and pn.lower() != current_phase.lower():
-                return {"name": pn, "weeks": phase_entry_weeks(entry)}
+                return {"name": pn, "weeks": phase_entry_weeks(entry) or None}
             if pn.lower() == current_phase.lower():
                 found_current = True
         # Fallback: standard phase sequence
@@ -927,7 +927,7 @@ class PlantPhaseTimelineSensor(KpSensorBase):
         cp = current_phase.lower()
         for i, p in enumerate(_PHASES):
             if p == cp and i + 1 < len(_PHASES):
-                return {"name": _PHASES[i + 1], "weeks": 0}
+                return {"name": _PHASES[i + 1], "weeks": None}
         return None
 
     @staticmethod
@@ -1151,7 +1151,8 @@ class RunPhaseTimelineSensor(KpSensorBase):
                     display_date = ds[:10] if len(ds) >= 10 else ds
                 phases.append(
                     {
-                        "phase": p.get("display_name", p.get("phase_name", "?")),
+                        # The slug, as on a plant; labels are up to the frontend.
+                        "phase": p.get("phase_name") or p.get("display_name") or "?",
                         "status": p.get("status", "unknown"),
                         "started": started[:10] if started else None,
                         "date": display_date,
@@ -1417,7 +1418,7 @@ def _enrich_phase_progress(attrs: dict[str, Any], run: dict[str, Any]) -> None:
         next_p = all_phases[current_idx + 1]
         next_name = next_p.get("phase_name", next_p.get("display_name", ""))
         next_typical = next_p.get("typical_duration_days", 0)
-        next_weeks = max(1, next_typical // 7) if next_typical else 0
+        next_weeks = max(1, next_typical // 7) if next_typical else None
         weeks_until = max(0, remaining)
         attrs["next_plan_phase"] = next_name
         attrs["next_plan_phase_weeks"] = next_weeks
