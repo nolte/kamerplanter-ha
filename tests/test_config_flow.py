@@ -373,7 +373,7 @@ async def test_zeroconf_flow_unreachable_guess_is_correctable(
 async def test_zeroconf_flow_duplicate_instance_aborts(
     hass: HomeAssistant, mock_api_cls
 ) -> None:
-    """A second discovery for a known instance_id aborts and refreshes the URL."""
+    """A discovery for a known instance_id aborts and leaves the entry alone."""
     existing = MockConfigEntry(
         domain=DOMAIN,
         unique_id="kp-homelab-01",
@@ -395,13 +395,13 @@ async def test_zeroconf_flow_duplicate_instance_aborts(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert existing.data[CONF_URL] == "http://192.168.1.42:8000"
+    assert existing.data[CONF_URL] == "http://10.0.0.5:8000"
 
 
-async def test_zeroconf_flow_tenant_txt_shortcut(
+async def test_zeroconf_flow_ignores_announced_tenant(
     hass: HomeAssistant, mock_api_cls
 ) -> None:
-    """A tenant TXT record skips the tenant lookup and scopes the unique_id."""
+    """The tenant comes from the server, never from the announcement."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": config_entries.SOURCE_ZEROCONF},
@@ -411,9 +411,8 @@ async def test_zeroconf_flow_tenant_txt_shortcut(
         result["flow_id"], user_input={CONF_API_KEY: "kp_test"}
     )
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_TENANT_SLUG] == "indoor"
-    assert mock_api_cls.async_get_tenants.await_count == 0
+    assert mock_api_cls.async_get_tenants.await_count == 1
+    assert result.get("data", {}).get(CONF_TENANT_SLUG) != "indoor"
 
 
 async def test_zeroconf_flow_default_api_path_not_persisted(
@@ -610,29 +609,31 @@ async def test_manual_setup_recognises_old_discovery_entry(
     assert entry.unique_id == "kp-homelab-01_garden"
 
 
-async def test_zeroconf_flow_follows_new_ip(hass: HomeAssistant, mock_api_cls) -> None:
-    """All entries of a known instance move to its new IP address."""
-    by_url = _add_entry(
-        hass,
-        unique_id="https://10.0.0.5:8000_garden",
-        url="https://10.0.0.5:8000",
-        instance_id="kp-homelab-01",
-    )
-    by_instance = _add_entry(
-        hass,
-        unique_id="kp-homelab-01_indoor",
-        url="http://10.0.0.5:8000",
-        tenant="indoor",
-        instance_id="kp-homelab-01",
-    )
+async def test_zeroconf_flow_never_moves_an_entry(
+    hass: HomeAssistant, mock_api_cls
+) -> None:
+    """An announcement is unauthenticated and must not redirect the API key."""
+    entries = [
+        _add_entry(
+            hass,
+            unique_id="http://10.0.0.5:8000_garden",
+            url="http://10.0.0.5:8000",
+            instance_id="kp-homelab-01",
+        ),
+        _add_entry(
+            hass,
+            unique_id="kp-homelab-01_indoor",
+            url="http://10.0.0.5:8000",
+            tenant="indoor",
+            instance_id="kp-homelab-01",
+        ),
+    ]
+    before = [(dict(e.data), e.unique_id) for e in entries]
 
     result = await _discover(hass)
 
     assert result["reason"] == "already_configured"
-    assert by_url.data[CONF_URL] == "https://192.168.1.42:8000"
-    assert by_url.unique_id == "https://192.168.1.42:8000_garden"
-    assert by_instance.data[CONF_URL] == "http://192.168.1.42:8000"
-    assert by_instance.unique_id == "kp-homelab-01_indoor"
+    assert [(dict(e.data), e.unique_id) for e in entries] == before
 
 
 @pytest.mark.parametrize("url", ["https://kp.example.com", "https://10.0.0.5"])
@@ -890,3 +891,36 @@ async def test_reauth_checks_tenant_access(
     else:
         assert result["reason"] == "reauth_successful"
         assert entry.data[CONF_API_KEY] == "kp_new"
+
+
+@pytest.mark.parametrize(
+    ("txt", "api_path", "version"),
+    [
+        (
+            {"api_path": "/kp/api", "version": "1.4.0-rc.1+build5"},
+            "/kp/api",
+            "1.4.0-rc.1+build5",
+        ),
+        (
+            {"api_path": "@evil.example/x", "version": "[click](http://evil)"},
+            None,
+            "unknown",
+        ),
+        ({"api_path": "../../x y", "version": "9" * 40}, None, "unknown"),
+    ],
+)
+async def test_zeroconf_flow_only_keeps_well_formed_txt_values(
+    hass: HomeAssistant, mock_api_cls, txt: dict, api_path: str | None, version: str
+) -> None:
+    """A device on the network cannot put text into the dialog or the entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=_make_zeroconf_info(**txt),
+    )
+    assert result["description_placeholders"]["version"] == version
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_API_KEY: "kp_test"}
+    )
+    assert result["data"].get(CONF_API_PATH) == api_path

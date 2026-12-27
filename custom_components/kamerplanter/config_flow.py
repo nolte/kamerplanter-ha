@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from ipaddress import ip_address
+import re
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import (
     ConfigEntry,
-    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -23,6 +22,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from yarl import URL
 
 from .api import (
+    API_PATH_RE,
     KamerplanterApi,
     KamerplanterAuthError,
     KamerplanterConnectionError,
@@ -57,6 +57,9 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# What a version shown in the discovery dialog may consist of.
+_VERSION_RE = re.compile(r"[\w.+\-]{1,32}")
 
 OPTIONS_SCHEMA = vol.Schema(
     {
@@ -241,7 +244,8 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle mDNS/Zeroconf discovery of a Kamerplanter backend.
 
         The backend announces ``version``, ``mode``, ``api_path`` and
-        ``instance_id``. A TXT record without a value arrives as ``None``.
+        ``instance_id``. A TXT record without a value arrives as ``None``. The
+        tenant is always asked from the server.
         """
         properties = discovery_info.properties
 
@@ -257,12 +261,16 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(instance_id)
         self._abort_if_unique_id_configured()
 
-        self._api_path = properties.get("api_path") or DEFAULT_API_PATH
-        self._server_version = properties.get("version") or "unknown"
+        # TXT values are whatever a device on the network sends: only a
+        # well-formed path is kept, and the version is shown in the dialog.
+        api_path = properties.get("api_path") or ""
+        version = properties.get("version") or ""
+        self._api_path = (
+            api_path if API_PATH_RE.fullmatch(api_path) else DEFAULT_API_PATH
+        )
+        self._server_version = version if _VERSION_RE.fullmatch(version) else "unknown"
         self._light_mode = properties.get("mode") == "light"
         self._instance_id = instance_id
-        if tenant := properties.get("tenant"):
-            self._tenants = [{"slug": tenant, "name": tenant}]
 
         self.context["title_placeholders"] = {"url": self._base_url}
 
@@ -274,52 +282,19 @@ class KamerplanterConfigFlow(ConfigFlow, domain=DOMAIN):
     def _abort_if_server_configured(
         self, discovery_info: ZeroconfServiceInfo, instance_id: str
     ) -> None:
-        """Abort if an entry of the announced server exists, following its IP."""
-        entries = self._async_current_entries(include_ignore=False)
-        known = [e for e in entries if e.data.get(CONF_INSTANCE_ID) == instance_id]
-        for entry in known:
-            self._async_follow_host(entry, discovery_info)
-        if known or any(
-            self._is_announced_address(entry.data.get(CONF_URL, ""), discovery_info)
-            for entry in entries
+        """Abort if an entry of the announced server exists.
+
+        The entry is left as it is. An announcement is unauthenticated, so
+        following it to a new address would send the stored API key to whoever
+        announces the instance id. A moved server is set via reconfigure, which
+        checks the key against the new address.
+        """
+        if any(
+            entry.data.get(CONF_INSTANCE_ID) == instance_id
+            or self._is_announced_address(entry.data.get(CONF_URL, ""), discovery_info)
+            for entry in self._async_current_entries(include_ignore=False)
         ):
             raise AbortFlow("already_configured")
-
-    @callback
-    def _async_follow_host(
-        self, entry: ConfigEntry, discovery_info: ZeroconfServiceInfo
-    ) -> None:
-        """Move an entry to the server's new IP address.
-
-        Only a URL with an IP address on the announced port is rewritten. A host
-        name or another port (HTTPS proxy) was chosen by the user.
-        """
-        old_url = entry.data.get(CONF_URL, "")
-        try:
-            url = URL(old_url)
-            current_ip = ip_address(url.host or "")
-        except ValueError:
-            return
-        if url.port != discovery_info.port or current_ip in discovery_info.ip_addresses:
-            return
-
-        new_url = str(url.with_host(discovery_info.host)).rstrip("/")
-        tenant_slug = entry.data.get(CONF_TENANT_SLUG)
-        if any(
-            other.data.get(CONF_URL) == new_url
-            and other.data.get(CONF_TENANT_SLUG) == tenant_slug
-            for other in self._async_current_entries(include_ignore=False)
-        ):
-            return
-
-        unique_id = entry.unique_id
-        if unique_id == f"{old_url}_{tenant_slug}":
-            unique_id = f"{new_url}_{tenant_slug}"
-        self.hass.config_entries.async_update_entry(
-            entry, data={**entry.data, CONF_URL: new_url}, unique_id=unique_id
-        )
-        if entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY):
-            self.hass.config_entries.async_schedule_reload(entry.entry_id)
 
     async def async_step_discovery_confirm(
         self, user_input: dict[str, Any] | None = None
