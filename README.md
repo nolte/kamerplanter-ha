@@ -125,7 +125,7 @@ data:
 
 ### `kamerplanter.water_channel`
 
-Records a watering event for a delivery channel. Resolves dosages and volume from the nutrient plan.
+Records a watering event for a delivery channel. Resolves the dosages from the nutrient plan; without `volume_liters` it uses the volume the plan defines for the channel (drench and foliar channels only).
 
 ```yaml
 service: kamerplanter.water_channel
@@ -136,7 +136,7 @@ data:
 
 ### `kamerplanter.confirm_care`
 
-Confirms or skips a care reminder. Designed for actionable notifications via the HA Companion App.
+Confirms a care reminder (`confirmed`) or dismisses its notification (`skipped`; the care task stays open). Designed for actionable notifications via the HA Companion App.
 
 ```yaml
 service: kamerplanter.confirm_care
@@ -202,7 +202,7 @@ automation:
             - action: "CONFIRM_CARE_{{ trigger.event.data.notification_key }}"
               title: "Done"
             - action: "SKIP_CARE_{{ trigger.event.data.notification_key }}"
-              title: "Skip"
+              title: "Dismiss"
 ```
 
 ## Events

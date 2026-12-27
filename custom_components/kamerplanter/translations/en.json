@@ -397,7 +397,7 @@
       "message": "Could not determine which Kamerplanter instance to use. Provide the entity or the config entry ID of a configured instance."
     },
     "water_volume_required": {
-      "message": "No valid watering volume for plant {plant}, channel {channel}: the nutrient plan defines none. Provide a volume above 0 liters."
+      "message": "No watering volume for plant {plant}, channel {channel}: none was given and none could be read from the nutrient plan. Provide a volume above 0 liters."
     },
     "water_channel_failed": {
       "message": "Failed to create the watering log for plant {plant}: {error}"

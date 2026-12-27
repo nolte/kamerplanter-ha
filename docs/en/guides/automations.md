@@ -90,7 +90,7 @@ action:
 
 ## Actionable Care Notification
 
-Care reminders with action buttons directly in the notification — Done or Skip:
+Care reminders with action buttons directly in the notification — Done or Dismiss:
 
 ```yaml
 alias: "KP: Care Reminder"
@@ -107,7 +107,7 @@ action:
           - action: "CONFIRM_CARE_{{ trigger.event.data.notification_key }}"
             title: "Done"
           - action: "SKIP_CARE_{{ trigger.event.data.notification_key }}"
-            title: "Skip"
+            title: "Dismiss"
 ```
 
 !!! info "Actionable notifications"

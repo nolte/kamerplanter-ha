@@ -32,15 +32,20 @@ data:
 | `entity_id` | Ja | Tank-Info-Sensor |
 | `fill_type` | Ja | `full_change`, `top_up` oder `adjustment` |
 | `volume_liters` | Nein | Füllmenge in Litern |
+| `target_ec_ms` | Nein | Ziel-EC-Wert (mS/cm) einer Korrektur |
+| `target_ph` | Nein | Ziel-pH-Wert einer Korrektur |
 | `measured_ec_ms` | Nein | Gemessener EC-Wert (elektrische Leitfähigkeit, mS/cm) |
 | `measured_ph` | Nein | Gemessener pH-Wert |
 | `notes` | Nein | Freitext-Notiz zum Füll-Event |
+
+!!! info "Korrektur braucht einen Zielwert"
+    Bei `fill_type: adjustment` musst du `target_ec_ms` oder `target_ph` angeben. Ohne Zielwert bricht der Service mit einer Fehlermeldung ab.
 
 ---
 
 ## `kamerplanter.water_channel`
 
-Erfasst ein Gießereignis für einen Düngekanal. Der Service löst Dosierungen und Volumen aus dem Nährplan auf.
+Erfasst ein Gießereignis für einen Düngekanal. Der Service löst die Dosierungen aus dem Nährplan auf. Gibst du kein Volumen an, nimmt er das Volumen des Kanals aus der aktuellen Phase des Nährplans.
 
 ```yaml
 service: kamerplanter.water_channel
@@ -56,8 +61,8 @@ data:
 | Parameter | Pflicht | Beschreibung |
 |-----------|---------|-------------|
 | `entity_id` | Ja | Mix-Sensor des Kanals |
-| `volume_liters` | Nein | Gießmenge in Litern |
-| `application_method` | Nein | `drench`, `foliar`, `fertigation` oder `capillary` |
+| `volume_liters` | Nein | Gießmenge in Litern. Ohne Angabe gilt das Volumen aus dem Nährplan |
+| `application_method` | Nein | `drench`, `foliar`, `fertigation`, `top_dress` oder `any` |
 | `measured_ec_ms` | Nein | Gemessener EC-Wert (mS/cm) |
 | `measured_ph` | Nein | Gemessener pH-Wert |
 | `notes` | Nein | Freitext-Notiz zum Gießereignis |
@@ -65,11 +70,14 @@ data:
 !!! tip "Application Method"
     Die Applikationsmethode beeinflusst, wie das Backend die Düngermengen berechnet. Nutze `drench` für normales Gießen. Nutze `foliar` für Blattdüngung.
 
+!!! warning "Volumen nur für Gießen und Sprühen im Plan"
+    Der Nährplan gibt ein Volumen nur für `drench`- und `foliar`-Kanäle vor. Bei `fertigation` und `top_dress` musst du `volume_liters` angeben. Fehlt ein Volumen, bricht der Service mit einer Fehlermeldung ab.
+
 ---
 
 ## `kamerplanter.confirm_care`
 
-Bestätigt oder überspringt eine Pflege-Erinnerung. Der Service zielt auf Actionable Notifications über die HA Companion App.
+Bestätigt eine Pflege-Erinnerung oder verwirft ihre Benachrichtigung. Der Service zielt auf Actionable Notifications über die HA Companion App.
 
 !!! info "Actionable Notifications"
     Das sind interaktive Benachrichtigungen mit Antwort-Buttons. Du tippst direkt in der Benachrichtigung auf eine Aktion.
@@ -84,7 +92,10 @@ data:
 | Parameter | Pflicht | Beschreibung |
 |-----------|---------|-------------|
 | `notification_key` | Ja | Key der Benachrichtigung |
-| `action` | Ja | `confirmed` oder `skipped` |
+| `action` | Ja | `confirmed` bestätigt die Pflege. `skipped` verwirft nur die Benachrichtigung |
+
+!!! warning "`skipped` überspringt keine Aufgabe"
+    Mit `skipped` bleibt die Pflege-Aufgabe offen und fällig. Um eine Aufgabe wirklich zu überspringen, nutze [`skip_task`](#kamerplanterskip_task).
 
 !!! example "In Kombination mit Actionable Notification"
     Siehe [Automationen: Actionable Care Notification](automations.md#actionable-care-notification) für ein vollständiges Beispiel.

@@ -368,8 +368,14 @@ _FILL_TANK_SCHEMA = vol.Schema(
         vol.Optional("fill_type", default="full_change"): vol.In(
             ("full_change", "top_up", "adjustment")
         ),
-        vol.Optional("target_ec_ms"): vol.All(vol.Coerce(float), vol.Range(min=0)),
-        vol.Optional("target_ph"): vol.All(vol.Coerce(float), vol.Range(min=0, max=14)),
+        # ``None`` (an empty template result) counts as not given, as for the
+        # measured values.
+        vol.Optional("target_ec_ms"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=0))
+        ),
+        vol.Optional("target_ph"): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=0, max=14))
+        ),
     },
     extra=vol.ALLOW_EXTRA,
 )
@@ -528,7 +534,7 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         targets = {
             field: call.data[field]
             for field in ("target_ec_ms", "target_ph")
-            if field in call.data
+            if call.data.get(field) is not None
         }
         if fill_type == "adjustment" and not targets:
             raise ServiceValidationError(

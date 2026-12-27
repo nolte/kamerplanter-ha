@@ -397,7 +397,7 @@
       "message": "Es ist unklar, welche Kamerplanter-Instanz gemeint ist. Gib die Entität oder die Konfigurationseintrag-ID einer eingerichteten Instanz an."
     },
     "water_volume_required": {
-      "message": "Kein gültiges Gießvolumen für Pflanze {plant}, Kanal {channel}: Der Nährstoffplan gibt keines vor. Gib ein Volumen über 0 Liter an."
+      "message": "Kein Gießvolumen für Pflanze {plant}, Kanal {channel}: Es wurde keines angegeben, und aus dem Nährstoffplan ließ sich keines lesen. Gib ein Volumen über 0 Liter an."
     },
     "water_channel_failed": {
       "message": "Das Gießprotokoll für Pflanze {plant} konnte nicht angelegt werden: {error}"

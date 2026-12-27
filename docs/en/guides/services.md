@@ -32,9 +32,14 @@ data:
 | `entity_id` | Yes | Tank info sensor |
 | `fill_type` | Yes | `full_change`, `top_up`, or `adjustment` |
 | `volume_liters` | No | Fill volume in liters |
+| `target_ec_ms` | No | Target EC value (mS/cm) of an adjustment |
+| `target_ph` | No | Target pH value of an adjustment |
 | `measured_ec_ms` | No | Measured EC (electrical conductivity) value (mS/cm) |
 | `measured_ph` | No | Measured pH value |
 | `notes` | No | Free-text note for the fill event |
+
+!!! info "An adjustment needs a target"
+    With `fill_type: adjustment` you must pass `target_ec_ms` or `target_ph`. Without a target the service fails with an error message.
 
 ---
 
@@ -56,8 +61,8 @@ data:
 | Parameter | Required | Description |
 |-----------|----------|------------|
 | `entity_id` | Yes | Channel mix sensor |
-| `volume_liters` | No | Watering volume in liters |
-| `application_method` | No | `drench`, `foliar`, `fertigation`, or `capillary` |
+| `volume_liters` | No | Watering volume in liters. Defaults to the volume from the nutrient plan |
+| `application_method` | No | `drench`, `foliar`, `fertigation`, `top_dress`, or `any` |
 | `measured_ec_ms` | No | Measured EC value (mS/cm) |
 | `measured_ph` | No | Measured pH value |
 | `notes` | No | Free-text note for the watering event |
@@ -65,11 +70,14 @@ data:
 !!! tip "Application method"
     The application method affects how the backend calculates fertilizer amounts. Use `drench` for normal watering. Use `foliar` for foliar feeding.
 
+!!! warning "The plan defines a volume for drench and foliar only"
+    The nutrient plan defines a volume only for `drench` and `foliar` channels. For `fertigation` and `top_dress` you must pass `volume_liters`. Without a volume the service fails with an error message.
+
 ---
 
 ## `kamerplanter.confirm_care`
 
-Confirms or skips a care reminder. It targets actionable notifications via the HA Companion App.
+Confirms a care reminder or dismisses its notification. It targets actionable notifications via the HA Companion App.
 
 !!! info "Actionable notifications"
     These are interactive notifications with response buttons. You tap an action directly in the notification.
@@ -84,7 +92,10 @@ data:
 | Parameter | Required | Description |
 |-----------|----------|------------|
 | `notification_key` | Yes | Notification key |
-| `action` | Yes | `confirmed` or `skipped` |
+| `action` | Yes | `confirmed` confirms the care. `skipped` only dismisses the notification |
+
+!!! warning "`skipped` does not skip a task"
+    With `skipped` the care task stays open and due. To really skip a task, use [`skip_task`](#kamerplanterskip_task).
 
 !!! example "With actionable notification"
     See [Automations: Actionable Care Notification](automations.md#actionable-care-notification) for a complete example.

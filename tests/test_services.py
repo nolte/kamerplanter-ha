@@ -424,6 +424,11 @@ async def test_water_channel_error(hass, data, key, placeholders) -> None:
             {"fill_type": "adjustment", "target_ec_ms": 1.4, "target_ph": 6.0},
             {"fill_type": "adjustment", "target_ec_ms": 1.4, "target_ph": 6.0},
         ),
+        # An empty template result is "not given", not a rejected value.
+        (
+            {"fill_type": "top_up", "target_ec_ms": None, "target_ph": None},
+            {"fill_type": "top_up"},
+        ),
     ],
 )
 async def test_fill_tank_request(hass, data, sent) -> None:
@@ -452,7 +457,9 @@ async def test_fill_tank_adjustment_without_target(hass) -> None:
 
     with pytest.raises(ServiceValidationError) as err:
         await _call(
-            hass, SERVICE_FILL_TANK, {"tank_key": "t1", "fill_type": "adjustment"}
+            hass,
+            SERVICE_FILL_TANK,
+            {"tank_key": "t1", "fill_type": "adjustment", "target_ph": None},
         )
 
     assert err.value.translation_domain == DOMAIN
