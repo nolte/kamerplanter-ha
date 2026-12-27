@@ -290,27 +290,99 @@ async def test_unread_tanks_are_incomplete_and_read_again(hass: HomeAssistant) -
     assert coord.data_complete is True
 
 
-async def test_locations_read_the_plants_once(hass: HomeAssistant) -> None:
+async def test_plants_are_assigned_to_their_own_location(hass: HomeAssistant) -> None:
+    """With or without a slot, from the one plant list read per update."""
+    slot = {"slot_id": "A-1", "location_key": "a"}
     backend = Backend(
         sites=[{"key": "s"}],
         plant_instances=[
-            {"key": "p1", "slot_key": "slot"},
-            {"key": "p2", "slot_key": "slot", "removed_on": "2026-01-01"},
-            {"key": "p3", "slot_key": "elsewhere"},
+            {"key": "slotted", "location_key": "a", "slot_key": "1", "slot": slot},
+            {"key": "slotless", "location_key": "a", "slot_key": None, "slot": None},
+            {"key": "old", "location_key": None, "slot_key": "1", "slot": slot},
+            {"key": "gone", "location_key": "a", "removed_on": "2026-01-01"},
+            {"key": "b1", "location_key": "b"},
+            {"key": "nowhere", "location_key": None, "slot": None},
         ],
     )
-    beds = [{"key": "a"}, {"key": "b"}]
+    beds = [{"key": "a"}, {"key": "b"}, {"key": "c"}]
     backend.answers |= {
         "sites/s/location-tree": (200, beds),
         "locations": (200, beds),
-        "slots": (200, [{"key": "slot"}]),
     }
     coord = KamerplanterLocationCoordinator(hass, _entry(), _api(backend))
 
     data = await coord._async_update_data()
 
-    assert [[p["key"] for p in loc["_active_plants"]] for loc in data] == [["p1"]] * 2
+    assert [[p["key"] for p in loc["_active_plants"]] for loc in data] == [
+        ["slotted", "slotless", "old"],
+        ["b1"],
+        [],
+    ]
+    assert [loc["_active_plant_count"] for loc in data] == [3, 1, 0]
     assert backend.offsets("plant-instances") == [0]
+    assert backend.offsets("slots") == []
+
+
+# --- Watering data ---
+
+
+async def test_run_schedule_is_requested_for_the_longest_window(
+    hass: HomeAssistant,
+) -> None:
+    backend = Backend(planting_runs=[{"key": "r1", "status": "active"}])
+    schedule = {"run_key": "r1", "has_schedule": False, "dates": []}
+    backend.answers["planting-runs/r1/watering-schedule"] = (200, schedule)
+
+    [run] = await KamerplanterRunCoordinator(
+        hass, _entry(), _api(backend)
+    )._async_update_data()
+
+    assert run["_watering_schedule"] == schedule
+    assert [p for n, p in backend.requests if n.endswith("watering-schedule")] == [
+        {"days_ahead": 90}
+    ]
+
+
+def _confirmation(action: str, day: int) -> dict[str, Any]:
+    return {"action": action, "confirmed_at": f"2026-06-{day:02}T08:00:00Z"}
+
+
+@pytest.mark.parametrize(
+    ("history", "last"),
+    [
+        ([_confirmation("confirmed", 5)], "2026-06-05"),
+        (
+            [
+                _confirmation("snoozed", 9),
+                _confirmation("skipped", 8),
+                _confirmation("confirmed", 5),
+            ],
+            "2026-06-05",
+        ),
+        ([_confirmation("snoozed", 9)], None),
+        ([], None),
+    ],
+)
+async def test_last_watered_ignores_snoozed_and_skipped(
+    hass: HomeAssistant, history: list[dict[str, Any]], last: str | None
+) -> None:
+    care = "/api/v1/care-reminders/plants/p1"
+    backend = Backend(plant_instances=[{"key": "p1", "current_phase_key": "e1"}])
+    backend.answers |= {
+        f"{care}/profile": (
+            200,
+            {"watering_interval_days": 7, "watering_interval_learned": 5},
+        ),
+        f"{care}/history": (200, history),
+    }
+
+    [plant] = await KamerplanterPlantCoordinator(
+        hass, _entry(), _api(backend)
+    )._async_update_data()
+
+    assert plant["_watering_last_date"] == last
+    assert plant["_watering_interval_days"] == 5
+    assert not [n for n, _ in backend.requests if "growth-phases" in n]
 
 
 # --- IPM answers ---

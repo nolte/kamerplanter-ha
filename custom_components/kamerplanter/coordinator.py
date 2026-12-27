@@ -17,6 +17,7 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
 )
+from homeassistant.util import dt as dt_util
 
 from .api import (
     KamerplanterApi,
@@ -48,11 +49,16 @@ from .helpers import (
     annotate_tasks_with_names,
     drop_duplicate_care_tasks,
     normalize_tasks,
+    parse_backend_datetime,
     plant_display_name,
 )
 
 # Pest pressure levels that trigger an IPM alert event.
 IPM_ALERT_LEVELS: frozenset[str] = frozenset({"high", "critical"})
+
+# Care history rows read per plant: enough to look past a run of snoozed or
+# skipped reminders for the last real watering.
+_CARE_HISTORY_LIMIT = 10
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -122,6 +128,38 @@ def _filter_published(
     return [item for item in items if key(item) in published]
 
 
+def _last_confirmed_day(history: list[dict[str, Any]]) -> str | None:
+    """Return the local day of the newest confirmed entry of a care history.
+
+    A snoozed or skipped reminder is in the history too, but nothing was done.
+    """
+    for entry in history:
+        confirmed = entry.get("action") == "confirmed" and parse_backend_datetime(
+            entry.get("confirmed_at")
+        )
+        if confirmed:
+            return dt_util.as_local(confirmed).date().isoformat()
+    return None
+
+
+def _group_active_plants(
+    plants: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Group the active plants by the location they are placed at.
+
+    A plant names its location itself, with or without a slot. Old records may
+    carry only the slot, whose location the plant list resolves.
+    """
+    by_location: dict[str, list[dict[str, Any]]] = {}
+    for plant in plants:
+        location_key = plant.get("location_key") or (plant.get("slot") or {}).get(
+            "location_key"
+        )
+        if location_key and not plant.get("removed_on"):
+            by_location.setdefault(location_key, []).append(plant)
+    return by_location
+
+
 def _normalize_phase_name(name: str) -> str:
     """Normalize phase name for comparison (lowercase, stripped)."""
     return name.strip().lower()
@@ -138,12 +176,9 @@ def _calc_current_week(started_at_iso: str) -> int:
     Falls back to week 1 when the timestamp is missing or malformed, so a bad
     ``current_phase_started_at`` never aborts a coordinator update.
     """
-    try:
-        started = datetime.fromisoformat(started_at_iso)
-    except (ValueError, TypeError):
+    started = parse_backend_datetime(started_at_iso)
+    if started is None:
         return 1
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
     delta = datetime.now(tz=timezone.utc) - started
     return max(1, delta.days // 7 + 1)
 
@@ -364,37 +399,23 @@ class KamerplanterPlantCoordinator(KamerplanterCoordinator):
         except Exception:  # noqa: BLE001
             plant["_phase_history"] = []
 
-        # Watering: phase interval > care profile, + last confirmation → next due date
+        # Watering background data. The next watering date is not derived here: it
+        # is the due date of the plant's open watering task (task coordinator).
+        plant["_watering_interval_days"] = None
+        plant["_watering_last_date"] = None
         try:
-            # Phase-specific interval takes priority
-            phase_interval = None
-            phase_key = plant.get("current_phase_key")
-            if phase_key:
-                phase = await self.api.async_get_growth_phase(phase_key)
-                if phase:
-                    phase_interval = phase.get("watering_interval_days")
-
             profile = await self.api.async_get_care_profile(key)
             if profile:
-                interval = (
-                    phase_interval
-                    or profile.get("watering_interval_learned")
-                    or profile.get("watering_interval_days")
-                    or 7
+                plant["_watering_interval_days"] = profile.get(
+                    "watering_interval_learned"
+                ) or profile.get("watering_interval_days")
+                plant["_watering_last_date"] = _last_confirmed_day(
+                    await self.api.async_get_care_history(
+                        key, "watering", _CARE_HISTORY_LIMIT
+                    )
                 )
-                history = await self.api.async_get_care_history(key, "watering", 1)
-                if history:
-                    last_date = history[0].get("confirmed_at", "")[:10]
-                else:
-                    last_date = None
-                plant["_watering_interval_days"] = interval
-                plant["_watering_last_date"] = last_date
-            else:
-                plant["_watering_interval_days"] = None
-                plant["_watering_last_date"] = None
         except Exception:  # noqa: BLE001
-            plant["_watering_interval_days"] = None
-            plant["_watering_last_date"] = None
+            _LOGGER.debug("Could not read the watering data of plant %s", key)
 
 
 class KamerplanterLocationCoordinator(KamerplanterCoordinator):
@@ -457,6 +478,7 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                         all_plants = await self.api.async_get_plants()
                     except KamerplanterConnectionError:
                         _LOGGER.debug("Could not load plants for the locations")
+                plants_by_location = _group_active_plants(all_plants)
 
                 for loc in locations:
                     loc_key = loc.get("key") or loc.get("_key", "")
@@ -479,28 +501,18 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                     run_plant_count = sum(
                         r.get("actual_quantity", 0) for r in active_runs
                     )
-                    try:
-                        slot_plants = (
-                            await self.api.async_get_plant_instances_by_location(
-                                loc_key, all_plants
-                            )
-                        )
-                    except Exception:  # noqa: BLE001
-                        slot_plants = []
-                    active_slot_plants = [
-                        p for p in slot_plants if not p.get("removed_on")
-                    ]
-                    loc["_active_plants"] = active_slot_plants
+                    placed_plants = plants_by_location.get(loc_key, [])
+                    loc["_active_plants"] = placed_plants
                     loc["_active_plant_count"] = max(
-                        run_plant_count, len(active_slot_plants)
+                        run_plant_count, len(placed_plants)
                     )
                     loc["_run_plant_count"] = run_plant_count
                     _LOGGER.debug(
-                        "Location %s: %d active runs, %d run_plants, %d slot_plants",
+                        "Location %s: %d active runs, %d run_plants, %d placed_plants",
                         loc_key,
                         len(active_runs),
                         run_plant_count,
-                        len(active_slot_plants),
+                        len(placed_plants),
                     )
 
                     # Enrich primary run

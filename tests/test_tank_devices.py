@@ -42,7 +42,6 @@ def _loc_api(
     api.async_get_tanks = AsyncMock(return_value=tanks)
     api.async_get_fertilizers = AsyncMock(return_value=[])
     api.async_get_runs_by_location = AsyncMock(return_value=[])
-    api.async_get_plant_instances_by_location = AsyncMock(return_value=[])
     api.async_get_tank_latest_fill = AsyncMock(return_value=None)
     api.async_get_tank_sensors = AsyncMock(return_value=[])
 
