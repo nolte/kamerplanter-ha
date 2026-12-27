@@ -212,6 +212,47 @@ def resolve_plan_volume(
     return None
 
 
+def phase_names_match(a: str | None, b: str | None) -> bool:
+    """Whether two phase names refer to the same phase."""
+    return (a or "").strip().lower() == (b or "").strip().lower()
+
+
+def phase_entry_weeks(entry: Mapping[str, Any]) -> int:
+    """Return the length of a plan phase entry in weeks; 0 when it has no range.
+
+    ``week_end`` is the last week of the entry, as in the backend's dosage
+    engine. Plans whose phases share a boundary week (1-4, 4-8) count that week
+    in both entries; the backend validates such plans with the other reading.
+    """
+    start, end = entry.get("week_start"), entry.get("week_end")
+    if not start or not end:
+        return 0
+    return max(0, end - start + 1)
+
+
+def phase_entry_for_week(
+    entries: Sequence[Mapping[str, Any]], week: int, phase_name: str | None
+) -> Mapping[str, Any] | None:
+    """Return the plan phase entry that covers a plan week, or ``None``.
+
+    Follows the direct match of the backend's ``resolve_effective_entry``:
+    ``week_end`` belongs to the entry, and a week covered by several entries goes
+    to the one of the current phase, else to the lowest ``sequence_order``.
+    """
+    covering = sorted(
+        (
+            entry
+            for entry in entries
+            if entry.get("week_start", 0) <= week <= entry.get("week_end", 0)
+        ),
+        key=lambda entry: entry.get("sequence_order", 0),
+    )
+    for entry in covering:
+        if phase_names_match(entry.get("phase_name"), phase_name):
+            return entry
+    return covering[0] if covering else None
+
+
 def resolve_entry_id(hass: HomeAssistant, call_data: dict[str, Any]) -> str | None:
     """Resolve a Kamerplanter config-entry id from service call data.
 

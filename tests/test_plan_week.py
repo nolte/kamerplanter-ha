@@ -1,0 +1,332 @@
+"""The nutrient plan week: which entry it selects and what the backend is asked for."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+from homeassistant.core import HomeAssistant
+
+from custom_components.kamerplanter.coordinator import (
+    KamerplanterLocationCoordinator,
+    KamerplanterPlantCoordinator,
+    KamerplanterRunCoordinator,
+)
+from custom_components.kamerplanter.helpers import (
+    phase_entry_for_week,
+    phase_entry_weeks,
+    resolve_plan_volume,
+)
+from custom_components.kamerplanter.sensor import PlantPhaseTimelineSensor
+
+from .test_backend_contract import Backend, _api, _entry
+
+
+def _phase(order: int, name: str, start: int, end: int) -> dict[str, Any]:
+    return {
+        "key": f"e{order}",
+        "phase_name": name,
+        "sequence_order": order,
+        "week_start": start,
+        "week_end": end,
+        "delivery_channels": [
+            {
+                "channel_id": "drench",
+                "method_params": {"volume_per_feeding_liters": float(order)},
+            }
+        ],
+    }
+
+
+# Week 8 lies in a gap, germination is a single week.
+PLAN = [
+    _phase(1, "germination", 1, 1),
+    _phase(2, "seedling", 2, 4),
+    _phase(3, "vegetative", 5, 7),
+    _phase(4, "flowering", 9, 12),
+]
+# Neighbouring phases share their boundary week, as in part of the seed data.
+SHARED = [_phase(1, "seedling", 1, 4), _phase(2, "vegetative", 4, 8)]
+
+
+def _days_ago(days: int) -> str:
+    return (datetime.now(tz=timezone.utc) - timedelta(days=days)).isoformat()
+
+
+# --- helpers -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("week", "expected"),
+    [
+        (1, "e1"),  # single-week entry
+        (2, "e2"),  # first week of an entry
+        (4, "e2"),  # last week of an entry
+        (5, "e3"),
+        (8, None),  # gap
+        (12, "e4"),
+        (13, None),  # past the end of the plan
+    ],
+)
+def test_phase_entry_for_week(week: int, expected: str | None) -> None:
+    entry = phase_entry_for_week(PLAN, week, None)
+    assert (entry and entry["key"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("phase", "expected"),
+    [("seedling", "e1"), ("Vegetative", "e2"), ("flowering", "e1"), (None, "e1")],
+)
+def test_shared_week_goes_to_current_phase_then_first(
+    phase: str | None, expected: str
+) -> None:
+    """Same order as the backend's resolve_effective_entry."""
+    for entries in (SHARED, SHARED[::-1]):
+        entry = phase_entry_for_week(entries, 4, phase)
+        assert entry is not None
+        assert entry["key"] == expected
+
+
+def test_phase_entry_weeks() -> None:
+    assert [phase_entry_weeks(entry) for entry in PLAN] == [1, 3, 3, 4]
+    assert phase_entry_weeks({"phase_name": "seedling"}) == 0
+
+
+# --- plant path --------------------------------------------------------------
+
+
+def _plant_backend(
+    entries: list[dict[str, Any]], plan: dict[str, Any] | None = None, **plant: Any
+) -> Backend:
+    backend = Backend(plant_instances=[{"key": "p1", **plant}])
+    prefix = "plant-instances/p1"
+    backend.answers = {
+        f"{prefix}/nutrient-plan": (200, {"key": "plan", **(plan or {})}),
+        "nutrient-plans/plan/entries": (200, entries),
+        f"{prefix}/current-dosages": (200, {"entry_key": "e3", "channels": []}),
+        f"{prefix}/active-channels": (200, []),
+    }
+    return backend
+
+
+def _sent_weeks(backend: Backend, resource: str) -> dict[str, Any]:
+    return {
+        name.removeprefix(f"{resource}/"): params.get("current_week")
+        for name, params in backend.requests
+        if name.startswith(resource)
+        and name.endswith(("current-dosages", "active-channels"))
+    }
+
+
+@pytest.mark.parametrize(
+    ("phase", "days", "week"),
+    [
+        ("germination", 0, 1),  # first phase, first week
+        ("seedling", 0, 2),
+        ("vegetative", 6, 5),
+        ("vegetative", 14, 7),  # last planned week of the phase
+        ("vegetative", 28, 9),  # overdue: the plan goes on
+        ("flowering", 7, 10),
+    ],
+)
+async def test_plant_sends_plan_week(
+    hass: HomeAssistant, phase: str, days: int, week: int
+) -> None:
+    backend = _plant_backend(
+        PLAN,
+        current_phase=phase,
+        current_phase_started_at=_days_ago(days),
+        planted_on=_days_ago(300)[:10],
+    )
+
+    await KamerplanterPlantCoordinator(
+        hass, _entry(), _api(backend)
+    )._async_update_data()
+
+    assert _sent_weeks(backend, "plant-instances/p1") == {
+        "current-dosages": week,
+        "active-channels": week,
+    }
+
+
+@pytest.mark.parametrize(
+    ("plant", "week"),
+    [
+        # Phase start unknown: first week of the phase.
+        ({"current_phase": "vegetative", "planted_on": "2026-01-01"}, 5),
+        # Phase not in the plan or unknown: weeks since planting.
+        (
+            {
+                "current_phase": "juvenile",
+                "current_phase_started_at": "2026-05-18T00:00:00Z",
+                "planted_on": "2026-05-01",
+            },
+            3,
+        ),
+        ({"current_phase": "", "planted_on": "2026-05-01"}, 3),
+        ({}, 1),
+    ],
+)
+async def test_plant_week_without_phase_match(
+    hass: HomeAssistant, freezer: Any, plant: dict[str, Any], week: int
+) -> None:
+    freezer.move_to("2026-05-20T12:00:00Z")
+    backend = _plant_backend(PLAN, **plant)
+
+    await KamerplanterPlantCoordinator(
+        hass, _entry(), _api(backend)
+    )._async_update_data()
+
+    assert (
+        _sent_weeks(backend, "plant-instances/p1")["current-dosages"],
+        _sent_weeks(backend, "plant-instances/p1")["active-channels"],
+    ) == (week, week)
+
+
+async def test_seasonal_plan_sends_calendar_week(
+    hass: HomeAssistant, freezer: Any
+) -> None:
+    freezer.move_to("2026-05-20T12:00:00Z")  # ISO week 21
+    backend = _plant_backend(
+        PLAN,
+        {"cycle_restart_from_sequence": 1},
+        current_phase="vegetative",
+        current_phase_started_at="2026-05-18T00:00:00Z",
+    )
+
+    await KamerplanterPlantCoordinator(
+        hass, _entry(), _api(backend)
+    )._async_update_data()
+
+    assert _sent_weeks(backend, "plant-instances/p1")["current-dosages"] == 21
+
+
+async def test_plant_without_plan_asks_for_no_dosages(hass: HomeAssistant) -> None:
+    backend = Backend(plant_instances=[{"key": "p1", "current_phase": "seedling"}])
+
+    [plant] = await KamerplanterPlantCoordinator(
+        hass, _entry(), _api(backend)
+    )._async_update_data()
+
+    assert _sent_weeks(backend, "plant-instances/p1") == {}
+    assert plant["_current_dosages"] is None
+
+
+async def test_plant_sensor_and_volume_use_the_plan_entry(hass: HomeAssistant) -> None:
+    """Durations count the last week; the default volume is the phase's own."""
+    backend = _plant_backend(
+        PLAN, current_phase="vegetative", current_phase_started_at=_days_ago(8)
+    )
+    coordinator = KamerplanterPlantCoordinator(hass, _entry(), _api(backend))
+    coordinator.data = await coordinator._async_update_data()
+
+    sensor = PlantPhaseTimelineSensor(coordinator, _entry(), "p1", MagicMock())
+
+    attrs = sensor.extra_state_attributes
+    assert attrs["typical_duration_days"] == 21
+    assert attrs["phase_planned_weeks"] == 3
+    assert attrs["phase_week"] == 2
+    assert attrs["phase_remaining_weeks"] == 1
+    assert attrs["remaining_days"] == 13
+    assert attrs["next_plan_phase"] == "flowering"
+    assert attrs["next_plan_phase_weeks"] == 4
+    assert resolve_plan_volume(coordinator.data[0], "drench") == 3.0
+
+
+# --- run path ----------------------------------------------------------------
+
+
+def _run_backend(
+    entries: list[dict[str, Any]], phase: str, entered: str | None
+) -> Backend:
+    backend = Backend(planting_runs=[{"key": "r1", "status": "active"}])
+    backend.answers = {
+        "planting-runs/r1/nutrient-plan": (200, {"plan": {"key": "plan"}}),
+        "nutrient-plans/plan/entries": (200, entries),
+        "planting-runs/r1/phase-timeline": (
+            200,
+            [
+                {
+                    "phases": [
+                        {"phase_name": "germination", "status": "completed"},
+                        {
+                            "phase_name": phase,
+                            "status": "current",
+                            "actual_entered_at": entered,
+                        },
+                    ]
+                }
+            ],
+        ),
+        "planting-runs/r1/active-channels": (200, []),
+    }
+    return backend
+
+
+@pytest.mark.parametrize(
+    ("entries", "phase", "days", "week", "entry"),
+    [
+        (PLAN, "seedling", 0, 2, "e2"),
+        (PLAN, "seedling", 14, 4, "e2"),  # last week keeps the entry
+        (PLAN, "vegetative", 7, 6, "e3"),
+        (PLAN, "vegetative", 21, 8, "e4"),  # gap: last entry of the plan
+        (PLAN, "flowering", 70, 19, "e4"),  # past the end: last entry
+        (SHARED, "seedling", 21, 4, "e1"),
+        (SHARED, "vegetative", 0, 4, "e2"),
+    ],
+)
+async def test_run_week_and_entry(
+    hass: HomeAssistant,
+    entries: list[dict[str, Any]],
+    phase: str,
+    days: int,
+    week: int,
+    entry: str,
+) -> None:
+    backend = _run_backend(entries, phase, _days_ago(days))
+
+    [run] = await KamerplanterRunCoordinator(
+        hass, _entry(), _api(backend)
+    )._async_update_data()
+
+    assert _sent_weeks(backend, "planting-runs/r1") == {"active-channels": week}
+    assert run["_current_week"] == week
+    assert [e["key"] for e in run["_current_phase_entries"]] == [entry]
+
+
+async def test_run_without_phase_start_leaves_the_week_to_the_backend(
+    hass: HomeAssistant,
+) -> None:
+    backend = _run_backend(PLAN, "seedling", None)
+
+    [run] = await KamerplanterRunCoordinator(
+        hass, _entry(), _api(backend)
+    )._async_update_data()
+
+    assert _sent_weeks(backend, "planting-runs/r1") == {"active-channels": None}
+    assert "_current_week" not in run
+    assert "_current_phase_entries" not in run
+
+
+async def test_location_run_shows_the_same_entry(hass: HomeAssistant) -> None:
+    """The primary run of a location follows the same rule as the run itself."""
+    api = _api(_run_backend(PLAN, "seedling", _days_ago(14)))
+
+    async def locations() -> list[dict[str, Any]]:
+        return [{"key": "l1"}]
+
+    async def runs(_location_key: str) -> list[dict[str, Any]]:
+        return [{"key": "r1", "status": "active"}]
+
+    api.async_get_all_locations = locations
+    api.async_get_runs_by_location = runs
+
+    [location] = await KamerplanterLocationCoordinator(
+        hass, _entry(), api
+    )._async_update_data()
+
+    run = location["_primary_run"]
+    assert run["_current_week"] == 4
+    assert [e["key"] for e in run["_current_phase_entries"]] == ["e2"]
