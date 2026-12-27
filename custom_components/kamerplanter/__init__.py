@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+import voluptuous as vol
 from aiohttp import ClientSession
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_URL
@@ -16,7 +17,11 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import KamerplanterApi
+from .api import (
+    KamerplanterApi,
+    KamerplanterPermissionError,
+    KamerplanterTenantAccessError,
+)
 from .const import (
     CONF_API_KEY,
     CONF_API_PATH,
@@ -47,6 +52,7 @@ from .coordinator import (
 from .helpers import (
     async_complete_task,
     resolve_entry_id,
+    resolve_plan_volume,
     resolve_plant_channel,
     resolve_tank_key,
     resolve_task_key,
@@ -355,6 +361,24 @@ _SERVICES: tuple[str, ...] = (
 )
 
 
+# Only the fields the backend is strict about are validated here: it answers an
+# unknown ``fill_type`` with HTTP 500. Everything else passes through unchanged.
+_FILL_TANK_SCHEMA = vol.Schema(
+    {
+        vol.Optional("fill_type", default="full_change"): vol.In(
+            ("full_change", "top_up", "adjustment")
+        ),
+        vol.Optional("target_ec_ms"): vol.All(vol.Coerce(float), vol.Range(min=0)),
+        vol.Optional("target_ph"): vol.All(vol.Coerce(float), vol.Range(min=0, max=14)),
+    },
+    extra=vol.ALLOW_EXTRA,
+)
+_CONFIRM_CARE_SCHEMA = vol.Schema(
+    {vol.Optional("action", default="confirmed"): vol.In(("confirmed", "skipped"))},
+    extra=vol.ALLOW_EXTRA,
+)
+
+
 async def async_unload_entry(
     hass: HomeAssistant, entry: KamerplanterConfigEntry
 ) -> bool:
@@ -500,7 +524,17 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 list(call.data.keys()),
             )
             return
-        fill_type = call.data.get("fill_type", "full_change")
+        fill_type = call.data["fill_type"]
+        targets = {
+            field: call.data[field]
+            for field in ("target_ec_ms", "target_ph")
+            if field in call.data
+        }
+        if fill_type == "adjustment" and not targets:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="adjustment_target_required",
+            )
 
         runtime_data = _resolve_runtime_data(call, ambiguity_hint="a tank entity_id")
         if not runtime_data:
@@ -563,6 +597,7 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             "volume_liters": volume,
             "fertilizers_used": fertilizers_used,
             "performed_by": "home_assistant",
+            **targets,
         }
         if call.data.get("measured_ec_ms") is not None:
             payload["measured_ec_ms"] = call.data["measured_ec_ms"]
@@ -591,22 +626,28 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 await coordinator.async_request_refresh()
         except Exception as err:
             _LOGGER.exception("Failed to fill tank %s", tank_key)
-            raise HomeAssistantError(f"Failed to fill tank {tank_key}: {err}") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="fill_tank_failed",
+                translation_placeholders={"tank": tank_key, "error": str(err)},
+            ) from err
 
     async def handle_water_channel(call: ServiceCall) -> None:
         """Handle the water_channel service call."""
         _LOGGER.debug("water_channel call.data keys: %s", list(call.data.keys()))
         plant_key, channel_id = resolve_plant_channel(hass, dict(call.data))
         if not plant_key:
-            _LOGGER.error(
-                "No plant_key or entity_id provided. Received keys: %s",
-                list(call.data.keys()),
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="water_channel_target_required",
             )
-            return
 
         runtime_data = _resolve_runtime_data(call, ambiguity_hint="a channel entity_id")
         if not runtime_data:
-            return
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="instance_not_resolved",
+            )
 
         api = runtime_data.api
 
@@ -628,8 +669,6 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                             continue
                         if not channel_id:
                             channel_id = ch_id
-                        if volume_liters is None:
-                            volume_liters = ch.get("volume_liters")
                         for dosage in ch.get("dosages", []):
                             ml = dosage.get("ml_per_liter")
                             fert_key = dosage.get("fertilizer_key")
@@ -641,15 +680,18 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                                     }
                                 )
                         break
+                if volume_liters is None:
+                    volume_liters = resolve_plan_volume(plant, channel_id)
 
         if volume_liters is None or volume_liters <= 0:
-            _LOGGER.error(
-                "No volume resolved for plant %s channel %s. "
-                "Provide volume_liters or ensure the nutrient plan defines a channel volume.",
-                plant_key,
-                channel_id,
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="water_volume_required",
+                translation_placeholders={
+                    "plant": plant_key,
+                    "channel": channel_id or "-",
+                },
             )
-            return
 
         # Build watering log payload
         payload: dict[str, object] = {
@@ -685,7 +727,9 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         except Exception as err:
             _LOGGER.exception("Failed to create watering log for plant %s", plant_key)
             raise HomeAssistantError(
-                f"Failed to create watering log for plant {plant_key}: {err}"
+                translation_domain=DOMAIN,
+                translation_key="water_channel_failed",
+                translation_placeholders={"plant": plant_key, "error": str(err)},
             ) from err
 
     async def handle_confirm_care(call: ServiceCall) -> None:
@@ -698,7 +742,7 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             )
             return
 
-        action = call.data.get("action", "confirmed")
+        action = call.data["action"]
 
         runtime_data = _resolve_runtime_data(
             call, ambiguity_hint="an explicit entry_id"
@@ -709,9 +753,9 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         api = runtime_data.api
 
         _LOGGER.info(
-            "Confirming care reminder %s with action '%s'",
-            notification_key,
+            "Sending action '%s' for care notification %s",
             action,
+            notification_key,
         )
 
         try:
@@ -720,17 +764,38 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 action=action,
             )
             _LOGGER.info(
-                "Care reminder %s confirmed: %s",
+                "Care notification %s %s: %s",
                 notification_key,
+                "confirmed" if action == "confirmed" else "dismissed",
                 result,
             )
 
             for coordinator in runtime_data.coordinators.values():
                 await coordinator.async_request_refresh()
         except Exception as err:
-            _LOGGER.exception("Failed to confirm care reminder %s", notification_key)
+            # Confirming needs a role that may edit; dismissing does not. No
+            # access to the tenant at all is a different problem.
+            if (
+                action == "confirmed"
+                and isinstance(err, KamerplanterPermissionError)
+                and not isinstance(err, KamerplanterTenantAccessError)
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="confirm_care_forbidden",
+                ) from err
+            _LOGGER.exception(
+                "Failed to send action '%s' for care notification %s",
+                action,
+                notification_key,
+            )
             raise HomeAssistantError(
-                f"Failed to confirm care reminder {notification_key}: {err}"
+                translation_domain=DOMAIN,
+                translation_key="confirm_care_failed",
+                translation_placeholders={
+                    "notification": notification_key,
+                    "error": str(err),
+                },
             ) from err
 
     async def _handle_task_action(
@@ -799,9 +864,13 @@ async def _async_register_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, handle_refresh)
     hass.services.async_register(DOMAIN, SERVICE_CLEAR_CACHE, handle_clear_cache)
-    hass.services.async_register(DOMAIN, SERVICE_FILL_TANK, handle_fill_tank)
+    hass.services.async_register(
+        DOMAIN, SERVICE_FILL_TANK, handle_fill_tank, schema=_FILL_TANK_SCHEMA
+    )
     hass.services.async_register(DOMAIN, SERVICE_WATER_CHANNEL, handle_water_channel)
-    hass.services.async_register(DOMAIN, SERVICE_CONFIRM_CARE, handle_confirm_care)
+    hass.services.async_register(
+        DOMAIN, SERVICE_CONFIRM_CARE, handle_confirm_care, schema=_CONFIRM_CARE_SCHEMA
+    )
     hass.services.async_register(DOMAIN, SERVICE_START_TASK, handle_start_task)
     hass.services.async_register(DOMAIN, SERVICE_COMPLETE_TASK, handle_complete_task)
     hass.services.async_register(DOMAIN, SERVICE_SKIP_TASK, handle_skip_task)

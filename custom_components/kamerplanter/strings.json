@@ -251,6 +251,14 @@
           "name": "Volume",
           "description": "Volume in liters."
         },
+        "target_ec_ms": {
+          "name": "Target EC (mS/cm)",
+          "description": "EC value to reach. An adjustment needs a target EC or a target pH."
+        },
+        "target_ph": {
+          "name": "Target pH",
+          "description": "pH value to reach. An adjustment needs a target EC or a target pH."
+        },
         "measured_ec_ms": {
           "name": "Measured EC (mS/cm)",
           "description": "EC value after mixing (optional)."
@@ -283,7 +291,7 @@
         },
         "volume_liters": {
           "name": "Volume",
-          "description": "Volume in liters."
+          "description": "Volume in liters. Leave empty for the channel volume from the nutrient plan; required if the plan defines none."
         },
         "application_method": {
           "name": "Application Method",
@@ -305,7 +313,7 @@
     },
     "confirm_care": {
       "name": "Confirm Care",
-      "description": "Confirm a care reminder as completed.",
+      "description": "Confirm a care reminder as completed, or only dismiss its notification. To skip a task, use skip_task.",
       "fields": {
         "notification_key": {
           "name": "Notification Key",
@@ -313,7 +321,7 @@
         },
         "action": {
           "name": "Action",
-          "description": "confirmed or skipped."
+          "description": "\"Confirmed\" completes the care reminder. \"Dismissed\" (value: skipped) only dismisses the notification and leaves the care task open; use skip_task to skip a task."
         }
       }
     },
@@ -375,6 +383,47 @@
   "exceptions": {
     "photo_required": {
       "message": "The task \"{task}\" requires a photo. Home Assistant cannot upload one, so complete the task in Kamerplanter."
+    },
+    "adjustment_target_required": {
+      "message": "An adjustment needs a target EC or a target pH."
+    },
+    "fill_tank_failed": {
+      "message": "Failed to fill tank {tank}: {error}"
+    },
+    "water_channel_target_required": {
+      "message": "No plant found for this call. Provide a channel entity or a plant key."
+    },
+    "instance_not_resolved": {
+      "message": "Could not determine which Kamerplanter instance to use. Provide the entity or the config entry ID of a configured instance."
+    },
+    "water_volume_required": {
+      "message": "No valid watering volume for plant {plant}, channel {channel}: the nutrient plan defines none. Provide a volume above 0 liters."
+    },
+    "water_channel_failed": {
+      "message": "Failed to create the watering log for plant {plant}: {error}"
+    },
+    "confirm_care_forbidden": {
+      "message": "Your Kamerplanter role may not confirm care reminders. Use an API key of an account that may edit."
+    },
+    "confirm_care_failed": {
+      "message": "Failed to process care notification {notification}: {error}"
+    }
+  },
+  "selector": {
+    "care_action": {
+      "options": {
+        "confirmed": "Confirmed",
+        "skipped": "Dismissed"
+      }
+    },
+    "application_method": {
+      "options": {
+        "drench": "Drench",
+        "foliar": "Foliar Spray",
+        "fertigation": "Fertigation",
+        "top_dress": "Top Dressing",
+        "any": "Any"
+      }
     }
   },
   "issues": {
