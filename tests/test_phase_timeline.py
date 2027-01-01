@@ -487,3 +487,52 @@ def test_last_completed_phase_comes_from_one_species() -> None:
 
 def test_run_without_a_timeline_has_no_phases() -> None:
     assert _run_attrs(_species_run(None)) == {}
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_dominant_phase_no_species_is_in_now_stays_within_one(first: bool) -> None:
+    """The species whose plant was in the phase counts, with its own rows only."""
+    ahead = _species("flowering", 52)
+    behind = _species("germination", 5)
+    timeline = [ahead, behind] if first else [behind, ahead]
+    attrs = _run_attrs(_species_run("vegetative", *timeline))
+
+    assert attrs["vegetative"]["status"] == "current"
+    assert attrs["germination"]["status"] == "completed"
+    assert attrs["next_plan_phase"] == "flowering"
+    assert attrs["days_in_phase"] == 31
+    assert attrs["overall_days"] == 52
+    assert attrs["days_to_harvest"] == 21
+
+
+def test_last_completed_phase_of_the_last_species_counts() -> None:
+    earlier, later = _species("vegetative", 31), _species("flowering", 52)
+    for species, at in ((earlier, 1), (later, 2)):
+        species["phases"][at] |= {"status": "projected", "actual_entered_at": None}
+    attrs = _run_attrs(_species_run(None, earlier, later))
+
+    assert attrs["current_phase_name"] == "vegetative"
+    assert attrs["next_plan_phase"] == "flowering"
+    assert attrs["overall_days"] == 52
+
+
+def test_current_row_wins_over_a_repeated_phase() -> None:
+    species = _species("germination", 5)
+    species["phases"].insert(2, _row("vegetative", "vegetative", "projected"))
+    attrs = _run_attrs(_species_run("vegetative", species))
+
+    assert attrs["vegetative"]["status"] == "current"
+
+
+def test_steps_follow_the_order_of_the_current_species() -> None:
+    other = {
+        "phases": [
+            _row("germination", "germination", "projected"),
+            _row("flowering", "flowering", "projected"),
+            _row("fruiting", "fruiting", "projected"),
+        ]
+    }
+    attrs = _run_attrs(_species_run(None, other, _species("vegetative", 31)))
+
+    steps = [name for name, value in attrs.items() if isinstance(value, dict)]
+    assert steps == ["germination", "vegetative", "flowering", "fruiting"]

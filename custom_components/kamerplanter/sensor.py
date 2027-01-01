@@ -1472,7 +1472,7 @@ def _run_phase_counts(run: dict[str, Any]) -> dict[str, Any]:
 
 def _run_timeline_attributes(run: dict[str, Any]) -> dict[str, Any]:
     """Return the attributes of a run's timeline: phases, progress and counts."""
-    phases, _ = _run_phases(run)
+    phases, current = _run_phases(run)
     every_species = _display_phases(
         [
             row
@@ -1480,6 +1480,13 @@ def _run_timeline_attributes(run: dict[str, Any]) -> dict[str, Any]:
             for row in species.get("phases") or []
         ]
     )
+    # The card draws the steps in this order: the species in the current phase,
+    # then what only other species have.
+    names = {p["phase"] for p in phases}
+    shown = [*phases, *(p for p in every_species if p["phase"] not in names)]
+    if current is not None:
+        # A species may list a phase twice; the current one keeps its own row.
+        shown.append(phases[current])
     attrs: dict[str, Any] = {
         p["phase"]: {
             "status": p["status"],
@@ -1487,9 +1494,7 @@ def _run_timeline_attributes(run: dict[str, Any]) -> dict[str, Any]:
             "date": p["date"],
             "days": p["days"],
         }
-        # Species may share a phase name; the one in the current phase comes last
-        # and wins, so that its phases fit together.
-        for p in [*every_species, *phases]
+        for p in shown
     }
     _enrich_phase_progress(attrs, run)
     return attrs | _run_phase_counts(run)
