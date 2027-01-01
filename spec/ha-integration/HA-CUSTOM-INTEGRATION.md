@@ -193,7 +193,7 @@ def entity_id(prefix: str, key: str, suffix: str) -> str:
 | `PlantCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/plants/` | Phase, Days in Phase, VPD Target, EC Target, Health Score, Karenz, Harvest Readiness |
 | `LocationCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/locations/` | Active Plants, Capacity, VPD Current |
 | `TankCoordinator` | 120s (2 min) | `GET /api/v1/t/{slug}/tanks/` + `GET /tanks/{id}/states/latest` | EC, pH, Fill Level, Water Temp |
-| `TaskCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/tasks?status=pending` + `?status=in_progress` (ohne `suggested`; es gibt keinen `/alerts`-Endpoint, ueberfaellige Aufgaben leitet die Integration ab) | Todo Items, Tasks Due Today, Tasks Overdue, Next Watering, Needs Attention, Care Overdue, Aufgaben-Kalender |
+| `TaskCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/tasks?status=pending` + `?status=in_progress` (Vorschlaege mit `suggested` getrennt; es gibt keinen `/alerts`-Endpoint, ueberfaellige Aufgaben leitet die Integration ab) | Todo Items, Tasks Due Today, Tasks Overdue, Task Suggestions, Next Watering, Needs Attention, Care Overdue, Aufgaben-Kalender |
 
 **Konfigurierbar:** Polling-Intervalle können in den Integrations-Optionen angepasst werden (Minimum: 60s für Tanks, 120s für Plants/Locations/Tasks).
 
@@ -819,6 +819,8 @@ async def _async_register_services(hass):
 | `kamerplanter.clear_cache` | Lokalen Storage-Cache leeren und Daten neu laden |
 | `kamerplanter.fill_tank` | Tank-Befuellung mit automatischer Dosierungsaufloesung aus Naehrstoffplan |
 | `kamerplanter.water_channel` | Bewaesserung eines Ausbringkanals einer Pflanzeninstanz (erstellt Watering-Log) |
+| `kamerplanter.accept_task_suggestion` / `dismiss_task_suggestion` | Aufgabenvorschlag annehmen bzw. (mit optionalem `reason`) verwerfen |
+| `kamerplanter.reopen_task` | Erledigte oder uebersprungene Aufgabe wieder oeffnen, mit `undo` samt Pflegeeintrag |
 
 ---
 

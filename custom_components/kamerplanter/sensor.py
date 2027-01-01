@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import date, datetime, timezone
+from math import inf
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -422,6 +423,7 @@ async def async_setup_entry(
         [
             TasksDueTodaySensor(task_coord, entry, srv_dev),
             TasksOverdueSensor(task_coord, entry, srv_dev),
+            TaskSuggestionsSensor(task_coord, entry, srv_dev),
             NextWateringSensor(task_coord, entry, srv_dev),
         ]
     )
@@ -2042,6 +2044,73 @@ class TasksOverdueSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
         # An empty list is a result too: it must replace the restored value.
         if self.coordinator.data is not None:
             self._handle_coordinator_update()
+
+
+# Bounds of the suggestion list. Home Assistant records no attributes of a state
+# whose attributes exceed 16 KiB; a task name has at most 200 characters.
+_MAX_LISTED_SUGGESTIONS = 20
+_MAX_SUGGESTION_REASON = 200
+
+
+def _suggestion_detail(task: dict[str, Any]) -> dict[str, Any]:
+    """Build the list entry of a task suggestion."""
+    # The name of a care reminder starts with the plant's code, which only
+    # ``_display_name`` resolves; any other name is the title itself.
+    is_care = task.get("category") == "care_reminder"
+    reason = task.get("suggestion_reason") or ""
+    if len(reason) > _MAX_SUGGESTION_REASON:
+        reason = reason[: _MAX_SUGGESTION_REASON - 1] + "…"
+    due_on = task["_due_on"]
+    return {
+        "task_key": task.get("key", ""),
+        "title": task["_display_name"] if is_care else task.get("name", ""),
+        "plant_name": task.get("plant_name", ""),
+        "reason": reason,
+        "due_date": due_on.isoformat() if due_on else "",
+    }
+
+
+class TaskSuggestionsSensor(KamerplanterEntity, SensorEntity):
+    """Sensor showing the number of tasks the backend suggests."""
+
+    _attr_translation_key = "task_suggestions"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    coordinator: KamerplanterTaskCoordinator
+
+    def __init__(
+        self,
+        coordinator: KamerplanterTaskCoordinator,
+        entry: ConfigEntry,
+        device_info: DeviceInfo,
+    ) -> None:
+        super().__init__(coordinator, entry.entry_id, device_info)
+        self._attr_unique_id = f"{entry.entry_id}_kp_task_suggestions"
+
+    @property
+    def _suggestions(self) -> list[dict[str, Any]]:
+        return (
+            self.coordinator.data.suggestions
+            if self.coordinator.data is not None
+            else []
+        )
+
+    @property
+    def native_value(self) -> int:
+        """Return the number of suggestions, including those not listed."""
+        return len(self._suggestions)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the suggestions, the ones due soonest first."""
+        ordered = sorted(
+            self._suggestions,
+            key=lambda task: task["_due_at"].timestamp() if task["_due_at"] else inf,
+        )
+        return {
+            "suggestions": [
+                _suggestion_detail(task) for task in ordered[:_MAX_LISTED_SUGGESTIONS]
+            ]
+        }
 
 
 class NextWateringSensor(KamerplanterEntity, RestoreEntity, SensorEntity):

@@ -232,6 +232,9 @@
       "tasks_overdue": {
         "name": "Ueberfaellige Aufgaben"
       },
+      "task_suggestions": {
+        "name": "Aufgabenvorschläge"
+      },
       "days_until_watering": {
         "name": "Tage bis Giessen"
       },
@@ -521,6 +524,56 @@
           "description": "Eine bestimmte Kamerplanter-Instanz waehlen."
         }
       }
+    },
+    "accept_task_suggestion": {
+      "name": "Aufgabenvorschlag annehmen",
+      "description": "Eine von Kamerplanter vorgeschlagene Aufgabe in eine normale offene Aufgabe umwandeln.",
+      "fields": {
+        "task_key": {
+          "name": "Aufgabenschlüssel",
+          "description": "Schlüssel des Vorschlags, aus dem Sensor für Aufgabenvorschläge."
+        },
+        "entry_id": {
+          "name": "Konfigurationseintrags-ID",
+          "description": "Eine bestimmte Kamerplanter-Instanz wählen. Bei mehreren Instanzen nötig."
+        }
+      }
+    },
+    "dismiss_task_suggestion": {
+      "name": "Aufgabenvorschlag verwerfen",
+      "description": "Eine von Kamerplanter vorgeschlagene Aufgabe schließen, ohne sie zu erledigen.",
+      "fields": {
+        "task_key": {
+          "name": "Aufgabenschlüssel",
+          "description": "Schlüssel des Vorschlags, aus dem Sensor für Aufgabenvorschläge."
+        },
+        "reason": {
+          "name": "Grund",
+          "description": "Warum du den Vorschlag verwirfst. Kamerplanter speichert ihn als Notiz der Aufgabe."
+        },
+        "entry_id": {
+          "name": "Konfigurationseintrags-ID",
+          "description": "Eine bestimmte Kamerplanter-Instanz wählen. Bei mehreren Instanzen nötig."
+        }
+      }
+    },
+    "reopen_task": {
+      "name": "Aufgabe wieder öffnen",
+      "description": "Eine erledigte oder übersprungene Aufgabe wieder auf offen setzen.",
+      "fields": {
+        "task_key": {
+          "name": "Aufgabenschlüssel",
+          "description": "Schlüssel der geschlossenen Aufgabe, zum Beispiel aus dem Event kamerplanter_task_completed."
+        },
+        "undo": {
+          "name": "Erledigen rückgängig machen",
+          "description": "Auch den Pflegeeintrag zurücknehmen, den das Erledigen erfasst hat. Das kann innerhalb von zehn Minuten das Konto, das die Aufgabe erledigt hat, und jederzeit die Rolle Lead."
+        },
+        "entry_id": {
+          "name": "Konfigurationseintrags-ID",
+          "description": "Eine bestimmte Kamerplanter-Instanz wählen. Bei mehreren Instanzen nötig."
+        }
+      }
     }
   },
   "exceptions": {
@@ -595,6 +648,33 @@
     },
     "care_plant_other_instance": {
       "message": "Die Pflanze gehört nicht zur Kamerplanter-Instanz mit der Konfigurationseintrags-ID {entry_id}. Entferne die ID oder wähle eine Pflanze dieser Instanz."
+    },
+    "task_not_a_suggestion": {
+      "message": "Aufgabe {task} ist kein offener Vorschlag (mehr). Vermutlich wurde sie schon angenommen oder verworfen."
+    },
+    "task_conflict": {
+      "message": "Aufgabe {task} wurde nicht geändert, weil die Änderung nicht zu ihrem aktuellen Stand passt oder sie gleichzeitig bearbeitet wurde: {error}. Versuche es erneut."
+    },
+    "task_not_closed": {
+      "message": "Aufgabe {task} lässt sich nicht wieder öffnen. Das geht nur bei erledigten oder übersprungenen Aufgaben: {error}"
+    },
+    "task_not_found": {
+      "message": "Aufgabe {task} wurde in Kamerplanter nicht gefunden. Prüfe den Aufgabenschlüssel."
+    },
+    "task_action_unsupported": {
+      "message": "Deine Kamerplanter-Version unterstützt diese Aktion nicht. Aktualisiere das Kamerplanter-Backend."
+    },
+    "task_action_forbidden": {
+      "message": "Deine Kamerplanter-Rolle darf keine Aufgaben bearbeiten. Verwende einen API-Schlüssel eines Kontos mit Bearbeitungsrechten."
+    },
+    "task_undo_forbidden": {
+      "message": "Kamerplanter hat es abgelehnt, das Erledigen von Aufgabe {task} rückgängig zu machen. Das kann nur das Konto, das sie erledigt hat, innerhalb von zehn Minuten oder jederzeit ein Konto mit der Rolle Lead. Ohne „undo“ kann jedes Konto mit Bearbeitungsrechten die Aufgabe wieder öffnen."
+    },
+    "task_outcome_unknown": {
+      "message": "Es ist unklar, ob die Änderung an Aufgabe {task} ausgeführt wurde: {error}. Prüfe die Aufgabe in Kamerplanter, bevor du den Aufruf wiederholst."
+    },
+    "task_action_failed": {
+      "message": "Kamerplanter hat die Änderung an Aufgabe {task} nicht angenommen: {error}"
     }
   },
   "selector": {

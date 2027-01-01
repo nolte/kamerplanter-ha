@@ -232,6 +232,9 @@
       "tasks_overdue": {
         "name": "Tasks Overdue"
       },
+      "task_suggestions": {
+        "name": "Task Suggestions"
+      },
       "days_until_watering": {
         "name": "Days Until Watering"
       },
@@ -521,6 +524,56 @@
           "description": "Target a specific Kamerplanter instance."
         }
       }
+    },
+    "accept_task_suggestion": {
+      "name": "Accept Task Suggestion",
+      "description": "Turn a task Kamerplanter suggests into an ordinary open task.",
+      "fields": {
+        "task_key": {
+          "name": "Task Key",
+          "description": "Key of the suggestion, from the task suggestions sensor."
+        },
+        "entry_id": {
+          "name": "Config Entry ID",
+          "description": "Target a specific Kamerplanter instance. Needed with multiple instances."
+        }
+      }
+    },
+    "dismiss_task_suggestion": {
+      "name": "Dismiss Task Suggestion",
+      "description": "Close a task Kamerplanter suggests without doing it.",
+      "fields": {
+        "task_key": {
+          "name": "Task Key",
+          "description": "Key of the suggestion, from the task suggestions sensor."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "Why you dismiss the suggestion. Kamerplanter stores it as the note of the task."
+        },
+        "entry_id": {
+          "name": "Config Entry ID",
+          "description": "Target a specific Kamerplanter instance. Needed with multiple instances."
+        }
+      }
+    },
+    "reopen_task": {
+      "name": "Reopen Task",
+      "description": "Put a completed or skipped task back to open.",
+      "fields": {
+        "task_key": {
+          "name": "Task Key",
+          "description": "Key of the closed task, for example from the event kamerplanter_task_completed."
+        },
+        "undo": {
+          "name": "Undo Completion",
+          "description": "Also cancel the care entry the completion recorded. Possible within ten minutes for the account that completed the task, at any time for the lead role."
+        },
+        "entry_id": {
+          "name": "Config Entry ID",
+          "description": "Target a specific Kamerplanter instance. Needed with multiple instances."
+        }
+      }
     }
   },
   "exceptions": {
@@ -595,6 +648,33 @@
     },
     "care_plant_other_instance": {
       "message": "The plant does not belong to the Kamerplanter instance with the config entry ID {entry_id}. Remove the ID or choose a plant of that instance."
+    },
+    "task_not_a_suggestion": {
+      "message": "Task {task} is not an open suggestion (any more). It was probably accepted or dismissed already."
+    },
+    "task_conflict": {
+      "message": "Task {task} was not changed because it conflicts with its current state or was edited at the same time: {error}. Try again."
+    },
+    "task_not_closed": {
+      "message": "Task {task} cannot be reopened. Only completed or skipped tasks can be: {error}"
+    },
+    "task_not_found": {
+      "message": "Task {task} was not found in Kamerplanter. Check the task key."
+    },
+    "task_action_unsupported": {
+      "message": "Your Kamerplanter version does not support this action. Update the Kamerplanter backend."
+    },
+    "task_action_forbidden": {
+      "message": "Your Kamerplanter role may not edit tasks. Use an API key of an account that may edit."
+    },
+    "task_undo_forbidden": {
+      "message": "Kamerplanter refused to undo the completion of task {task}. Only the account that completed it can do so within ten minutes, or an account with the lead role at any time. Without undo, the task can be reopened by any account that may edit."
+    },
+    "task_outcome_unknown": {
+      "message": "It is unclear whether the change to task {task} was carried out: {error}. Check the task in Kamerplanter before you repeat the call."
+    },
+    "task_action_failed": {
+      "message": "Kamerplanter did not accept the change to task {task}: {error}"
     }
   },
   "selector": {

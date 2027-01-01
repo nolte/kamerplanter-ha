@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from datetime import timedelta
 from typing import Any
@@ -17,6 +18,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.kamerplanter.const import DOMAIN
+from custom_components.kamerplanter.coordinator import TaskList
 
 # One minute before midnight in Berlin.
 EVENING = "2026-06-10T21:59:00+00:00"
@@ -126,3 +128,118 @@ async def test_alert_entities_turn_at_the_first_poll_of_a_day(
     overdue = instance.state("sensor", "tasks_overdue")
     assert overdue.attributes["plants"] == []
     assert overdue.attributes["oldest_overdue_days"] == 0
+
+
+def _suggestion(key: str, due: str | None, **extra: Any) -> dict[str, Any]:
+    return {
+        "key": key,
+        "name": f"Mulch {key}",
+        "category": "watering",
+        "status": "pending",
+        "suggested": True,
+        "suggestion_reason": "Dry week ahead",
+        "entity_type": "plant_instance",
+        "entity_key": "plant-001",
+        "due_date": due,
+        **extra,
+    }
+
+
+async def test_suggestions_have_their_own_sensor(instance: Instance, freezer) -> None:
+    """Listed in their own sensor after the start and on every later change."""
+    instance.tasks = [
+        _suggestion("undated", None, suggestion_reason=None, entity_key=None),
+        _suggestion("late", "2026-06-20T00:00:00Z"),
+        _suggestion("overdue", "2026-06-01T00:00:00Z", status="in_progress"),
+    ]
+    await instance.setup()
+
+    state = instance.state("sensor", "task_suggestions")
+    assert state.state == "3"
+    assert state.attributes["suggestions"] == [
+        {
+            "task_key": "overdue",
+            "title": "Mulch overdue",
+            "plant_name": "Tomate #1",
+            "reason": "Dry week ahead",
+            "due_date": "2026-06-01",
+        },
+        {
+            "task_key": "late",
+            "title": "Mulch late",
+            "plant_name": "Tomate #1",
+            "reason": "Dry week ahead",
+            "due_date": "2026-06-20",
+        },
+        {
+            "task_key": "undated",
+            "title": "Mulch undated",
+            "plant_name": "",
+            "reason": "",
+            "due_date": "",
+        },
+    ]
+
+    # None of them is work to do.
+    for platform, suffix, expected in (
+        ("todo", "todo", "0"),
+        ("calendar", "tasks_calendar", "off"),
+        ("sensor", "tasks_overdue", "0"),
+        ("sensor", "tasks_due_today", "0"),
+        ("sensor", "next_watering", "unknown"),
+        ("sensor", "plant_001_days_until_watering", "unknown"),
+        ("binary_sensor", "care_overdue", "off"),
+        ("binary_sensor", "plant_001_needs_attention", "off"),
+    ):
+        assert instance.state(platform, suffix).state == expected, suffix
+    due_today = instance.state("sensor", "tasks_due_today")
+    assert due_today.attributes["upcoming"] == []
+
+    # Only the suggestions change: that alone has to reach the sensor.
+    instance.tasks = instance.tasks[:2]
+    await instance.poll(freezer)
+    assert instance.state("sensor", "task_suggestions").state == "2"
+
+    # Accepted: an ordinary task from now on.
+    accepted = {**instance.tasks[1], "suggested": False, "suggestion_reason": None}
+    instance.tasks = [accepted]
+    await instance.poll(freezer)
+    assert instance.state("sensor", "task_suggestions").state == "0"
+    assert instance.state("todo", "todo").state == "1"
+
+
+async def test_suggestion_attributes_stay_recordable(instance: Instance) -> None:
+    """Many long suggestions stay below the recorder's attribute limit."""
+    instance.tasks = [
+        _suggestion(str(i), None, name="N" * 200, suggestion_reason="R" * 5000)
+        for i in range(60)
+    ]
+    await instance.setup()
+
+    state = instance.state("sensor", "task_suggestions")
+    assert state.state == "60"
+    assert len(state.attributes["suggestions"]) == 20
+    assert len(json.dumps(state.attributes["suggestions"])) < 16384
+
+
+async def test_suggested_care_is_named_after_the_plant(instance: Instance) -> None:
+    instance.tasks = [
+        _plant_task("t1", None, suggested=True),
+        # Must not displace the open reminder of the same name.
+        _plant_task("t2", "2026-06-12T00:00:00Z"),
+    ]
+    await instance.setup()
+
+    [listed] = instance.state("sensor", "task_suggestions").attributes["suggestions"]
+    assert listed["title"] == "Tomate #1 — watering"
+    assert instance.state("todo", "todo").state == "1"
+
+
+def test_task_list_compares_tasks_and_suggestions() -> None:
+    """The coordinator skips its entities when the data is equal."""
+    data = TaskList([{"key": "a"}], [{"key": "s"}])
+    assert data == TaskList([{"key": "a"}], [{"key": "s"}])
+    assert data != TaskList([{"key": "a"}])
+    assert data != TaskList([], [{"key": "s"}])
+    assert data != None  # noqa: E711 - the coordinator starts without data
+    assert None != data  # noqa: E711

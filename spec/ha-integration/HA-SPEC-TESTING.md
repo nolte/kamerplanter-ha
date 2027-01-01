@@ -290,6 +290,7 @@ async def test_diagnostics_redaction(hass, mock_config_entry) -> None:
 | `test_confirm_care_passes_the_task_key` | confirm_care reicht `task_key` weiter |
 | `test_confirm_care_not_due_names_the_date` | 422 `reminder_not_due` → uebersetzter Fehler mit Datum |
 | `test_confirm_care_by_plant` | confirm_care mit Pflanzen-Geraet oder -Entity |
+| `test_task_decision_request`, `test_task_decision_errors` | Vorschlag annehmen/verwerfen, Aufgabe wieder oeffnen; uebersetzte Fehler |
 | `test_snooze_care` | snooze_care mit Pflanzen-Geraet oder -Entity |
 | `test_care_input_errors` | Fehlende, doppelte und wirkungslose Angaben → `ServiceValidationError` |
 | `test_refresh_data` | refresh_data triggert Coordinator-Refresh |

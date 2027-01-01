@@ -137,6 +137,7 @@ Ein Device pro Tank. Optionale Zuordnung zu einem Standort ueber `suggested_area
 |----------------|-------------|------|-------------|-------------|----------------|-------------|
 | `tasks_due_today` | Anzahl heute faelliger Aufgaben | — | MEASUREMENT | — | — | TaskCoordinator: offene Aufgaben (`pending` + `in_progress`, ohne `suggested`) mit Faelligkeitstag heute |
 | `tasks_overdue` | Anzahl ueberfaelliger Aufgaben | — | MEASUREMENT | — | — | TaskCoordinator: offene Aufgaben mit `_days_overdue > 0` (kein eigener Overdue-Endpoint) |
+| `task_suggestions` | Anzahl der Aufgabenvorschlaege des Backends (`suggested`), ueber die noch nicht entschieden ist. Attribut `suggestions`: hoechstens 20 Eintraege, frueheste Faelligkeit zuerst (`task_key`, `title`, `plant_name`, `reason` auf 200 Zeichen gekuerzt, `due_date` als Kalendertag) | — | MEASUREMENT | — | — | TaskCoordinator: `data.suggestions` (`TaskList`). Vorschlaege erscheinen in keiner anderen Entity |
 | `next_watering` | Pflanze mit der naechsten faelligen Giess-Aufgabe (State = Pflanzenname; Attribute `due_date`, `plant_key`, `task_key`) | — | — | — | — | TaskCoordinator: frueheste offene Giess-Aufgabe |
 
 #### Binary Sensors
@@ -263,7 +264,7 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 | **PlantCoordinator** | 300s | Plant Instance | sensor (8 + dynamisch), binary_sensor (1) |
 | **RunCoordinator** | 300s | Planting Run | sensor (6 + dynamisch) |
 | **LocationCoordinator** | 300s | Location, Tank | sensor (11 + dynamisch), binary_sensor (1), sensor (2 Tank) |
-| **TaskCoordinator** | 300s | Server, Plant Instance, Location | sensor (3: tasks_due_today, tasks_overdue, next_watering), binary_sensor (`care_overdue` am Server, `needs_attention` pro Pflanze und Standort), calendar (1 tasks), todo (1) |
+| **TaskCoordinator** | 300s | Server, Plant Instance, Location | sensor (4: tasks_due_today, tasks_overdue, task_suggestions, next_watering), binary_sensor (`care_overdue` am Server, `needs_attention` pro Pflanze und Standort), calendar (1 tasks), todo (1) |
 
 ---
 

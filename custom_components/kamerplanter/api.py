@@ -73,16 +73,6 @@ class PagedList(list[dict[str, Any]]):
     truncated: bool = False
 
 
-def _without_suggestions(tasks: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Drop tasks the backend merely proposes (``suggested``).
-
-    A suggestion stays ``pending`` until the user accepts or dismisses it in
-    Kamerplanter; it is not yet work to do, so it must not count as an open
-    or overdue task in Home Assistant.
-    """
-    return [task for task in tasks or [] if not task.get("suggested")]
-
-
 class KamerplanterApiError(Exception):
     """Base exception for API errors."""
 
@@ -145,6 +135,19 @@ class KamerplanterValidationError(KamerplanterConnectionError):
     ) -> None:
         super().__init__(message)
         self.details: list[dict[str, Any]] = details or []
+
+
+class KamerplanterConflictError(KamerplanterConnectionError):
+    """The request does not fit the current state of the record (HTTP 409).
+
+    ``code`` is the machine-readable reason of the error body. Subclasses
+    ``KamerplanterConnectionError`` for the same reason as
+    ``KamerplanterNotFoundError``.
+    """
+
+    def __init__(self, message: str = "", code: str = "") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class KamerplanterPhotoRequiredError(KamerplanterValidationError):
@@ -254,6 +257,13 @@ class KamerplanterApi:
                     if (await _error_body(resp)).get("detail") == "Not Found":
                         raise KamerplanterUnknownRouteError(f"No such route: {url}")
                     raise KamerplanterNotFoundError(f"Not found: {url}")
+                if resp.status == 409:
+                    body = await _error_body(resp)
+                    raise KamerplanterConflictError(
+                        f"HTTP 409 from Kamerplanter at {url}: "
+                        f"{body.get('message') or ''}",
+                        str(body.get("error_code") or ""),
+                    )
                 if resp.status == 422:
                     body = await _error_body(resp)
                     details = body.get("details")
@@ -586,8 +596,11 @@ class KamerplanterApi:
         return await self._async_read_pages("planting-runs")
 
     async def async_get_open_tasks(self) -> list[dict[str, Any]]:
-        """Fetch all open tasks: pending ones and those already started."""
-        # The suggestions are filtered after paging: they count towards a page.
+        """Fetch all open tasks: pending ones and those already started.
+
+        Includes the tasks the backend merely proposes (``suggested``); they stay
+        open until the user accepts or dismisses them.
+        """
         tasks: list[dict[str, Any]] = []
         for status in _OPEN_TASK_STATUSES:
             tasks.extend(
@@ -598,7 +611,7 @@ class KamerplanterApi:
         # A task started between the two reads must not appear twice. The later
         # read wins, so it carries the newer status.
         unique = {task.get("key", id(task)): task for task in tasks}
-        return _without_suggestions(list(unique.values()))
+        return list(unique.values())
 
     async def async_get_runs_by_location(self, location_key: str) -> PagedList:
         """Fetch planting runs assigned to a location."""
@@ -645,6 +658,35 @@ class KamerplanterApi:
             "POST",
             f"{self._tenant_prefix}/tasks/{task_key}/skip",
             json={},
+        )
+
+    async def async_accept_task_suggestion(self, task_key: str) -> dict[str, Any]:
+        """Turn a suggested task into an ordinary open task."""
+        return await self._request(
+            "POST", f"{self._tenant_prefix}/tasks/{task_key}/accept-suggestion"
+        )
+
+    async def async_dismiss_task_suggestion(
+        self, task_key: str, reason: str | None = None
+    ) -> dict[str, Any]:
+        """Close a suggested task as skipped, optionally with a reason."""
+        return await self._request(
+            "POST",
+            f"{self._tenant_prefix}/tasks/{task_key}/dismiss-suggestion",
+            json={"reason": reason} if reason else {},
+        )
+
+    async def async_reopen_task(
+        self, task_key: str, undo: bool = False
+    ) -> dict[str, Any]:
+        """Reopen a completed or skipped task.
+
+        ``undo`` also cancels the care the completion recorded.
+        """
+        return await self._request(
+            "POST",
+            f"{self._tenant_prefix}/tasks/{task_key}/reopen",
+            json={"undo": undo},
         )
 
     async def async_get_tanks(self) -> PagedList:

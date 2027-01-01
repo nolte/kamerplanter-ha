@@ -412,6 +412,80 @@ skip_task:
       selector:
         text:
 
+accept_task_suggestion:
+  name: Accept Task Suggestion
+  description: Turn a task Kamerplanter suggests into an ordinary open task.
+  fields:
+    task_key:
+      name: Task Key
+      description: Key of the suggestion, from the task suggestions sensor.
+      required: true
+      example: "task_20260321_abc123"
+      selector:
+        text:
+    entry_id:
+      name: Config Entry ID
+      description: Target a specific Kamerplanter instance (only needed with multiple instances).
+      required: false
+      example: "abc123"
+      selector:
+        text:
+
+dismiss_task_suggestion:
+  name: Dismiss Task Suggestion
+  description: Close a task Kamerplanter suggests without doing it.
+  fields:
+    task_key:
+      name: Task Key
+      description: Key of the suggestion, from the task suggestions sensor.
+      required: true
+      example: "task_20260321_abc123"
+      selector:
+        text:
+    reason:
+      name: Reason
+      description: Why you dismiss the suggestion. Kamerplanter stores it as the note of the task.
+      required: false
+      example: "Rain is forecast for tomorrow"
+      selector:
+        text:
+    entry_id:
+      name: Config Entry ID
+      description: Target a specific Kamerplanter instance (only needed with multiple instances).
+      required: false
+      example: "abc123"
+      selector:
+        text:
+
+reopen_task:
+  name: Reopen Task
+  description: Put a completed or skipped task back to open.
+  fields:
+    task_key:
+      name: Task Key
+      description: Key of the closed task, for example from the event kamerplanter_task_completed.
+      required: true
+      example: "task_20260321_abc123"
+      selector:
+        text:
+    undo:
+      name: Undo Completion
+      description: >-
+        Also cancel the care entry the completion recorded. Possible within ten
+        minutes for the account that completed the task, at any time for the
+        lead role.
+      required: false
+      default: false
+      selector:
+        boolean:
+    entry_id:
+      name: Config Entry ID
+      description: Target a specific Kamerplanter instance (only needed with multiple instances).
+      required: false
+      example: "abc123"
+      selector:
+        text:
+
 water_channel:
   name: Water Channel
   description: >-

@@ -26,9 +26,12 @@ from custom_components.kamerplanter.api import (
 from custom_components.kamerplanter.const import (
     CARE_REMINDER_TYPES,
     DOMAIN,
+    SERVICE_ACCEPT_TASK_SUGGESTION,
     SERVICE_COMPLETE_TASK,
     SERVICE_CONFIRM_CARE,
+    SERVICE_DISMISS_TASK_SUGGESTION,
     SERVICE_FILL_TANK,
+    SERVICE_REOPEN_TASK,
     SERVICE_SKIP_TASK,
     SERVICE_SNOOZE_CARE,
     SERVICE_START_TASK,
@@ -1067,3 +1070,117 @@ async def test_missing_answer_warns_before_a_retry(hass, failure, way) -> None:
         await _call(hass, service, data)
 
     assert err.value.translation_key == "care_outcome_unknown"
+
+
+# --- Task suggestions and reopening ---
+
+_ACCEPT = SERVICE_ACCEPT_TASK_SUGGESTION
+_DISMISS = SERVICE_DISMISS_TASK_SUGGESTION
+_REOPEN = SERVICE_REOPEN_TASK
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "route", "body"),
+    [
+        (_ACCEPT, {}, "accept-suggestion", None),
+        (_DISMISS, {}, "dismiss-suggestion", {}),
+        (_DISMISS, {"reason": ""}, "dismiss-suggestion", {}),
+        (_DISMISS, {"reason": "rain"}, "dismiss-suggestion", {"reason": "rain"}),
+        (_REOPEN, {}, "reopen", {"undo": False}),
+        (_REOPEN, {"undo": True}, "reopen", {"undo": True}),
+    ],
+)
+async def test_task_decision_request(hass, service, data, route, body) -> None:
+    """Each service calls its route and refreshes; a numeric key is accepted."""
+    request = await _setup_http(hass)
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+
+    await _call(hass, service, {"task_key": 42, **data})
+
+    assert _posts(request) == [(f"{_PREFIX}/tasks/42/{route}", None, body)]
+    for coordinator in entry.runtime_data.coordinators.values():
+        coordinator.async_request_refresh.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        (_ACCEPT, {}),
+        (_REOPEN, {"task_key": " "}),
+        (_DISMISS, {"task_key": "t", "reason": "x" * 501}),
+        (_REOPEN, {"task_key": "t", "undo": "maybe"}),
+    ],
+)
+async def test_task_decision_input_is_validated(hass, service, data) -> None:
+    request = await _setup_http(hass)
+    with pytest.raises(vol.Invalid):
+        await _call(hass, service, data)
+    request.assert_not_called()
+
+
+_ROLE = {"error_code": "FORBIDDEN", "message": "Role grower required."}
+_NO_TENANT = {"message": "You do not have access to the requested tenant."}
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "status", "body", "key"),
+    [
+        (
+            _ACCEPT,
+            {},
+            409,
+            {"error_code": "task.not_a_suggestion"},
+            "task_not_a_suggestion",
+        ),
+        (
+            _DISMISS,
+            {},
+            409,
+            {"error_code": "task.suggestion_closed"},
+            "task_not_a_suggestion",
+        ),
+        (_ACCEPT, {}, 409, {"error_code": "WRITE_CONFLICT"}, "task_conflict"),
+        (_ACCEPT, {}, 403, _ROLE, "task_action_forbidden"),
+        (_REOPEN, {}, 403, _ROLE, "task_action_forbidden"),
+        (_REOPEN, {"undo": True}, 403, _ROLE, "task_undo_forbidden"),
+        (_REOPEN, {"undo": True}, 403, _NO_TENANT, "task_action_failed"),
+        # An open task is refused as invalid input.
+        (_REOPEN, {}, 422, {"message": "status 'pending'"}, "task_not_closed"),
+        (_DISMISS, {}, 422, {"message": "bad"}, "task_action_failed"),
+        (_REOPEN, {}, 404, {"message": "gone"}, "task_not_found"),
+        # The web framework's answer: this backend has no such route.
+        (_DISMISS, {}, 404, {"detail": "Not Found"}, "task_action_unsupported"),
+        (_ACCEPT, {}, 401, {}, "task_action_failed"),
+    ],
+)
+async def test_task_decision_errors(hass, service, data, status, body, key) -> None:
+    await _setup_http(hass, status=status, body=body)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(hass, service, {"task_key": "t1", **data})
+
+    assert err.value.translation_key == key
+    assert err.value.translation_placeholders["task"] == "t1"
+
+
+async def test_task_decision_without_an_answer(hass) -> None:
+    request = await _setup_http(hass)
+    request.side_effect = TimeoutError()
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(hass, _REOPEN, {"task_key": "t1"})
+    assert err.value.translation_key == "task_outcome_unknown"
+
+
+async def test_task_decision_selects_the_instance(hass) -> None:
+    """Two instances may hold the same key, so the call must name one."""
+    request = await _setup_http(hass)
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    MockConfigEntry(domain=DOMAIN, data={}).add_to_hass(hass)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _call(hass, _ACCEPT, {"task_key": "t1"})
+    assert err.value.translation_key == "instance_not_resolved"
+    request.assert_not_called()
+
+    await _call(hass, _ACCEPT, {"task_key": "t1", "entry_id": entry.entry_id})
+    assert len(_posts(request)) == 1

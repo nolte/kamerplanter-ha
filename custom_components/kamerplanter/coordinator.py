@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -86,14 +86,42 @@ async def _annotate_tasks(api: KamerplanterApi, tasks: list[dict[str, Any]]) -> 
     annotate_tasks_with_names(tasks, plants)
 
 
-async def _fetch_open_tasks(api: KamerplanterApi) -> list[dict[str, Any]]:
-    """Read all open tasks and enrich them for the entities."""
+class TaskList(list[dict[str, Any]]):
+    """The open tasks, with the backend's suggestions kept apart.
+
+    A suggestion is not work to do until the user accepts it, so it must not be
+    found among the tasks. Both count for equality: the coordinator notifies its
+    entities only when its data differs.
+    """
+
+    def __init__(
+        self,
+        tasks: Iterable[dict[str, Any]] = (),
+        suggestions: Iterable[dict[str, Any]] = (),
+    ) -> None:
+        super().__init__(tasks)
+        self.suggestions = list(suggestions)
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, list)
+            and super().__eq__(other)
+            and self.suggestions == getattr(other, "suggestions", [])
+        )
+
+    def __ne__(self, other: object) -> bool:
+        return not self == other
+
+
+async def _fetch_open_tasks(api: KamerplanterApi) -> TaskList:
+    """Read all open tasks and suggestions and enrich them for the entities."""
     # The API client bounds each page read itself, so this needs no budget.
-    tasks = await api.async_get_open_tasks()
-    normalize_tasks(tasks)
-    tasks = drop_duplicate_care_tasks(tasks)
-    await _annotate_tasks(api, tasks)
-    return tasks
+    rows = await api.async_get_open_tasks()
+    normalize_tasks(rows)
+    tasks = drop_duplicate_care_tasks([r for r in rows if not r.get("suggested")])
+    suggestions = [row for row in rows if row.get("suggested")]
+    await _annotate_tasks(api, [*tasks, *suggestions])
+    return TaskList(tasks, suggestions)
 
 
 def _is_truncated(rows: list[dict[str, Any]]) -> bool:
@@ -817,7 +845,7 @@ class KamerplanterRunCoordinator(KamerplanterCoordinator):
 
 
 class KamerplanterTaskCoordinator(KamerplanterCoordinator):
-    """Coordinator for open tasks (pending and in progress).
+    """Coordinator for open tasks (pending and in progress) and suggestions.
 
     The only reader of tasks: the overdue ones are derived from its data (see
     ``overdue_tasks``) instead of ``GET /tasks/overdue``, which omits started
@@ -838,7 +866,7 @@ class KamerplanterTaskCoordinator(KamerplanterCoordinator):
         )
         self.api = api
 
-    async def _async_update_data(self) -> list[dict[str, Any]]:
+    async def _async_update_data(self) -> TaskList:
         with self._backend_errors():
             return await _fetch_open_tasks(self.api)
 

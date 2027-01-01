@@ -71,6 +71,9 @@ SERVICE_SNOOZE_CARE: Final = "snooze_care"
 SERVICE_START_TASK: Final = "start_task"
 SERVICE_COMPLETE_TASK: Final = "complete_task"
 SERVICE_SKIP_TASK: Final = "skip_task"
+SERVICE_ACCEPT_TASK_SUGGESTION: Final = "accept_task_suggestion"
+SERVICE_DISMISS_TASK_SUGGESTION: Final = "dismiss_task_suggestion"
+SERVICE_REOPEN_TASK: Final = "reopen_task"
 
 # ``ReminderType`` of the backend (src/backend/app/common/enums.py).
 CARE_REMINDER_TYPES: Final[tuple[str, ...]] = (

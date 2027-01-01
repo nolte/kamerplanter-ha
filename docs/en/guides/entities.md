@@ -157,10 +157,14 @@ The sensors from "Growth Phase" onward exist only for locations with an active r
 |--------|-----|------------|---------|
 | Tasks Due Today | `tasks_due_today` | Tasks due today | `3` |
 | Tasks Overdue | `tasks_overdue` | Overdue tasks | `1` |
+| Task Suggestions | `task_suggestions` | Tasks Kamerplanter suggests and you have not decided on yet. Attribute: `suggestions` (see below) | `2` |
 | Next Watering | `next_watering` | Plant with the next watering task due. The date is in the `due_date` attribute | `Monstera` |
 
 !!! info "Which tasks count"
-    The integration reads all open tasks: those not yet started and those already started. Suggestions you have not yet accepted in Kamerplanter do not count. A task is overdue from the day after its due day; the sensors turn at the first poll of that day.
+    The integration reads all open tasks: those not yet started and those already started. Suggestions you have not accepted yet do not count. A task is overdue from the day after its due day; the sensors turn at the first poll of that day.
+
+!!! info "Task suggestions"
+    Kamerplanter can suggest tasks. They appear only in the Task Suggestions sensor, not in the to-do list, the calendar, the other task sensors, or the care card. The `suggestions` attribute lists up to 20 of them, the ones due soonest first. Each has a `task_key`, `title`, `plant_name`, `reason` (shortened to 200 characters), and `due_date` (the calendar day). Accept or dismiss them with the services [`accept_task_suggestion`](services.md#kamerplanteraccept_task_suggestion) and [`dismiss_task_suggestion`](services.md#kamerplanterdismiss_task_suggestion).
 
 ---
 

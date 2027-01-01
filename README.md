@@ -86,7 +86,7 @@ Home Assistant builds entity IDs from the device name and the entity name in you
 `tank_info`, `tank_volume` (capacity)
 
 **Server:**
-`tasks_due_today`, `tasks_overdue`, `next_watering`
+`tasks_due_today`, `tasks_overdue`, `task_suggestions`, `next_watering`
 
 ### Binary sensors
 
@@ -171,6 +171,14 @@ data:
 ### `kamerplanter.start_task` / `kamerplanter.complete_task` / `kamerplanter.skip_task`
 
 Mark a task as started, completed, or skipped. Target it by `task_key` or by an entity carrying a `task_key` attribute. These back the interactive care card.
+
+### `kamerplanter.accept_task_suggestion` / `kamerplanter.dismiss_task_suggestion`
+
+Decide on a task Kamerplanter suggests: turn it into an ordinary open task, or close it with an optional `reason`. The `task_key` of each suggestion is in the `suggestions` attribute of the `task_suggestions` sensor.
+
+### `kamerplanter.reopen_task`
+
+Put a completed or skipped task back to open by its `task_key`. With `undo: true` the care entry of the completion is cancelled too.
 
 ### `kamerplanter.refresh_data` / `kamerplanter.clear_cache`
 
