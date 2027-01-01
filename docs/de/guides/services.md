@@ -236,7 +236,7 @@ data:
 
 ## `kamerplanter.refresh_data`
 
-Erzwingt erneutes Polling aller 7 Coordinators. Nutze ihn nach manuellen Änderungen im Kamerplanter-Backend.
+Erzwingt erneutes Polling aller 6 Coordinators. Nutze ihn nach manuellen Änderungen im Kamerplanter-Backend.
 
 ```yaml
 service: kamerplanter.refresh_data

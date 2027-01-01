@@ -344,7 +344,7 @@ async def async_get_config_entry_diagnostics(hass, config_entry):
         "plant_count": len(coordinators["plants"].data or []),
         "location_count": len(coordinators["locations"].data or []),
         "run_count": len(coordinators["runs"].data or []),
-        "active_alerts": len(coordinators["alerts"].data or []),
+        "active_alerts": len(overdue_tasks(coordinators["tasks"].data)),
         "pending_tasks": len(coordinators["tasks"].data or []),
         "coordinator_update_intervals": {
             name: coord.update_interval.total_seconds()

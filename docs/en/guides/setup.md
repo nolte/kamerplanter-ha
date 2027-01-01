@@ -5,7 +5,7 @@ audience:
   - ha-end-users
 content_mode: how-to
 track: user-docs
-last_updated: 2026-12-27
+last_updated: 2027-01-01
 ---
 # Setup
 
@@ -114,10 +114,9 @@ Configurable under **Settings** > **Integrations** > **Kamerplanter** > **Config
 |-------------|---------|---------|------|
 | **Plant** | 300s | 120s | Plants, phases, dosages (also drives the Run coordinator) |
 | **Location** | 300s | 120s | Locations, tanks, fill levels |
-| **Alert** | 60s | 30s | Overdue tasks |
-| **Task** | 300s | 120s | Open tasks (pending and started) |
+| **Task** | 300s | 120s | Open tasks (pending and started), including the overdue ones |
 | **IPM** (Integrated Pest Management) | 120s | 60s | Pest pressure, waiting period, harvest safety |
 | **Weather** | 1800s | 600s | Per-site frost forecast |
 
-!!! tip "Faster alert polling"
-    The Alert coordinator intentionally has a shorter default interval (60s) so time-critical notifications arrive faster.
+!!! tip "See overdue tasks sooner"
+    Overdue tasks come from the same read as all other tasks. The separate alert interval of earlier versions is gone; a value you had set no longer has any effect. To see overdue tasks sooner, lower the Task interval.

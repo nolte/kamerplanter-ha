@@ -16,7 +16,7 @@ Style Guide: spec/style-guides/HA-INTEGRATION.md §9
 
 ## 1. Ziel
 
-Optimierung der 7 DataUpdateCoordinators:
+Optimierung der 6 DataUpdateCoordinators:
 - `_async_setup()` fuer einmaliges Laden von Stammdaten
 - `always_update=False` um unnoetige Entity-Updates zu vermeiden
 - `async_timeout` fuer jeden API-Call
@@ -28,7 +28,7 @@ Optimierung der 7 DataUpdateCoordinators:
 
 ## 2. Allgemeine Coordinator-Anpassungen
 
-### 2.1 Basis-Constructor (alle 7 Coordinators)
+### 2.1 Basis-Constructor (alle 6 Coordinators)
 
 **Vorher:**
 ```python
@@ -230,9 +230,9 @@ Analog zu PlantCoordinator:
 
 ---
 
-## 6. AlertCoordinator und TaskCoordinator
+## 6. TaskCoordinator
 
-Diese sind bereits schlank (jeweils 1 API-Call). Anpassungen:
+Liest die offenen Aufgaben einmal fuer alle Entities. Einen eigenen AlertCoordinator gibt es nicht (Issue #117): ueberfaellige Aufgaben sind eine reine Funktion seiner Daten (`helpers.overdue_tasks`). `_days_overdue` wird bei jedem Update neu berechnet und ist Teil der Daten, damit `always_update=False` einen Tageswechsel nicht verschluckt. Anpassungen:
 - `config_entry=entry` Parameter
 - `always_update=False`
 - `async_timeout.timeout(10)` (kuerzerer Timeout fuer simple Calls)
@@ -281,9 +281,9 @@ Um die API-Call-Anzahl fundamental zu reduzieren, sollten folgende Bulk-Endpoint
 
 ## 9. Akzeptanzkriterien
 
-- [ ] Alle 7 Coordinators haben `config_entry=entry` Parameter
-- [ ] Alle 7 Coordinators haben `always_update=False`
-- [ ] Alle 7 Coordinators haben ein Timeout (`asyncio.timeout()`) in `_async_update_data`
+- [ ] Alle 6 Coordinators haben `config_entry=entry` Parameter
+- [ ] Alle 6 Coordinators haben `always_update=False`
+- [ ] Alle 6 Coordinators haben ein Timeout (`asyncio.timeout()`) in `_async_update_data`
 - [ ] PlantCoordinator und LocationCoordinator haben `_async_setup()` fuer Stammdaten
 - [ ] PlantCoordinator nutzt `asyncio.gather()` fuer paralleles Enrichment
 - [ ] Fertilizer-Lookup wird nicht bei jedem Poll neu geladen

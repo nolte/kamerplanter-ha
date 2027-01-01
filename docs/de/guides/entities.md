@@ -5,11 +5,11 @@ audience:
   - self-hosting-admin
 content_mode: reference
 track: user-docs
-last_updated: 2026-12-27
+last_updated: 2027-01-01
 ---
 # Entities
 
-Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewählter Pflanze, pro Standort und pro Tank. Jede Entity gehört zu einem der [7 Coordinators](../development/architecture.md#coordinators-coordinatorpy). Sie wird in dessen Polling-Intervall aktualisiert.
+Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewählter Pflanze, pro Standort und pro Tank. Jede Entity gehört zu einem der [6 Coordinators](../development/architecture.md#coordinators-coordinatorpy). Sie wird in dessen Polling-Intervall aktualisiert.
 
 !!! note "Entity-IDs sind Beispiele"
     Home Assistant bildet die Entity-IDs aus dem Gerätenamen und dem Namen der Entity in deiner HA-Sprache. Deine IDs weichen deshalb von den Beispielen ab. Die Tabellen nennen darum den Namen der Entity, wie ihn ein deutsches Home Assistant anzeigt, und ihren sprachunabhängigen Schlüssel (`translation_key`). Die echte ID findest du unter **Einstellungen** > **Geräte & Dienste** > **Kamerplanter** beim jeweiligen Gerät.
@@ -160,7 +160,7 @@ Die Sensoren ab „Wachstumsphase" gibt es nur für Standorte mit einem aktiven 
 | Naechste Bewasserung | `next_watering` | Pflanze mit der nächsten fälligen Gieß-Aufgabe. Das Datum steht im Attribut `due_date` | `Monstera` |
 
 !!! info "Welche Aufgaben zählen"
-    Die Integration liest alle offenen Aufgaben: noch nicht begonnene und bereits gestartete. Vorschläge, die du in Kamerplanter noch nicht angenommen hast, zählen nicht. Überfällig ist eine Aufgabe ab dem Tag nach ihrem Fälligkeitstag.
+    Die Integration liest alle offenen Aufgaben: noch nicht begonnene und bereits gestartete. Vorschläge, die du in Kamerplanter noch nicht angenommen hast, zählen nicht. Überfällig ist eine Aufgabe ab dem Tag nach ihrem Fälligkeitstag; die Sensoren wechseln beim ersten Abruf dieses Tages.
 
 ---
 
@@ -168,9 +168,9 @@ Die Sensoren ab „Wachstumsphase" gibt es nur für Standorte mit einem aktiven 
 
 | Entity (Name in HA) | Schlüssel | Beschreibung | Coordinator |
 |--------|-----------|-------------|-------------|
-| Aufmerksamkeit erforderlich | `needs_attention` | Pflanze hat überfällige Aufgaben. Jede aktive Pflanze hat diesen Sensor | Alert |
-| Aufmerksamkeit erforderlich | `needs_attention` | Standort oder eine seiner Pflanzen hat überfällige Aufgaben | Alert |
-| Pflege ueberfaellig | `care_overdue` | Mindestens eine Aufgabe ist überfällig (Attribut: `overdue_count`) | Alert |
+| Aufmerksamkeit erforderlich | `needs_attention` | Pflanze hat überfällige Aufgaben. Jede aktive Pflanze hat diesen Sensor | Task |
+| Aufmerksamkeit erforderlich | `needs_attention` | Standort oder eine seiner Pflanzen hat überfällige Aufgaben | Task |
+| Pflege ueberfaellig | `care_overdue` | Mindestens eine Aufgabe ist überfällig (Attribut: `overdue_count`) | Task |
 | Erntefreigabe | `harvest_safe` | Ernte unbedenklich (Karenzzeit — Wartezeit vor der Ernte — abgelaufen) | IPM |
 | Schaedlingsalarm | `pest_alert` | Schädlingsdruck `high` oder `critical` | IPM |
 | Frostvorhersage | `frost_forecast` | Frostwarnung pro Standort aus der Wettervorhersage | Weather |

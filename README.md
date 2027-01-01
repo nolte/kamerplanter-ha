@@ -63,8 +63,7 @@ Configurable under **Settings > Devices & Services > Kamerplanter > Configure**:
 |--------|---------|---------|-------------|
 | Plants | 300s | 120s | Plant instances, phases, dosages (also drives the run coordinator) |
 | Locations | 300s | 120s | Sites, tanks, runs |
-| Alerts | 60s | 30s | Overdue tasks |
-| Tasks | 300s | 120s | Open tasks (pending and started) |
+| Tasks | 300s | 120s | Open tasks (pending and started), including the overdue ones |
 | IPM (Integrated Pest Management) | 120s | 60s | Pest pressure, harvest waiting period, inspection |
 | Weather | 1800s | 600s | Per-site frost forecast |
 

@@ -227,7 +227,7 @@ REQ-005 ist kein Aktor-Consumer — es liefert **Sensordaten als Input** fuer RE
 | `kamerplanter/{tenant}/events/sensor-offline` | `{sensor_key, location_key, last_seen, parameter}` | Sensor-Ausfall ist zeitkritisch. 60s-Polling (AlertCoordinator) ist akzeptabel, aber Push waere ideal. |
 | `kamerplanter/{tenant}/events/sensor-anomaly` | `{sensor_key, parameter, value, expected_range, anomaly_type}` | Unplausible Werte sofort melden (z.B. Temperatur springt um 20C in 1 Minute) |
 
-> **Stand 2026-12-27:** Das hier vorausgesetzte Sensor-Offline-Polling des AlertCoordinators gibt es nicht mehr; ersetzt durch einen AlertCoordinator, der ausschliesslich ueberfaellige Aufgaben liefert. Die Integration feuert kein `kamerplanter_sensor_alert`-Event.
+> **Stand 2026-12-27:** Das hier vorausgesetzte Sensor-Offline-Polling des AlertCoordinators gibt es nicht mehr; ersetzt durch einen AlertCoordinator, der ausschliesslich ueberfaellige Aufgaben liefert (Stand 2027-01-01: auch dieser ist entfallen, der TaskCoordinator liefert sie). Die Integration feuert kein `kamerplanter_sensor_alert`-Event.
 
 ### Blueprint-Vorschlaege
 

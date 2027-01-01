@@ -236,7 +236,7 @@ data:
 
 ## `kamerplanter.refresh_data`
 
-Forces a re-poll of all seven coordinators. Use it after manual changes in the Kamerplanter backend.
+Forces a re-poll of all six coordinators. Use it after manual changes in the Kamerplanter backend.
 
 ```yaml
 service: kamerplanter.refresh_data

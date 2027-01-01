@@ -12,7 +12,6 @@ from custom_components.kamerplanter.api import (
     KamerplanterConnectionError,
 )
 from custom_components.kamerplanter.coordinator import (
-    KamerplanterAlertCoordinator,
     KamerplanterIpmCoordinator,
     KamerplanterPlantCoordinator,
     KamerplanterRunCoordinator,
@@ -172,20 +171,6 @@ async def test_plant_coordinator_no_filter_without_feature(hass) -> None:
     coord = KamerplanterPlantCoordinator(hass, entry, api)
     result = await coord._async_update_data()
     assert {p["key"] for p in result} == {"plant-1", "plant-2"}
-
-
-async def test_alert_coordinator_success(hass) -> None:
-    """Test successful alert coordinator update."""
-    api = MagicMock(spec=KamerplanterApi)
-    api.async_get_open_tasks = AsyncMock(return_value=[])
-
-    entry = MagicMock()
-    entry.options = {}
-    entry.entry_id = "test"
-
-    coord = KamerplanterAlertCoordinator(hass, entry, api)
-    result = await coord._async_update_data()
-    assert result == []
 
 
 async def test_task_coordinator_success(hass) -> None:

@@ -214,7 +214,6 @@ async def test_sensor_setup_creates_orphan_tank_device(hass) -> None:
             "runs": empty,
             "locations": _coord([holder]),
             "tasks": empty,
-            "alerts": empty,
             "ipm": empty,
         },
     )

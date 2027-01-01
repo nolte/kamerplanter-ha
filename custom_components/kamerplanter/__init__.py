@@ -49,7 +49,6 @@ from .const import (
     SERVICE_WATER_CHANNEL,
 )
 from .coordinator import (
-    KamerplanterAlertCoordinator,
     KamerplanterCoordinator,
     KamerplanterIpmCoordinator,
     KamerplanterLocationCoordinator,
@@ -123,7 +122,6 @@ async def async_setup_entry(
         "plants": KamerplanterPlantCoordinator(hass, entry, api),
         "locations": KamerplanterLocationCoordinator(hass, entry, api),
         "runs": KamerplanterRunCoordinator(hass, entry, api),
-        "alerts": KamerplanterAlertCoordinator(hass, entry, api),
         "tasks": KamerplanterTaskCoordinator(hass, entry, api),
         "ipm": KamerplanterIpmCoordinator(hass, entry, api),
         "weather": KamerplanterWeatherCoordinator(hass, entry, api),

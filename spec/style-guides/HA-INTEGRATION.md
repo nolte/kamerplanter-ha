@@ -52,7 +52,7 @@ custom_components/kamerplanter/
 │   ├── __init__.py              # async_setup_entry, async_unload_entry, Services
 │   ├── api.py                   # REST-Client (KamerplanterApi dataclass)
 │   ├── config_flow.py           # ConfigFlow + OptionsFlow + ReauthFlow + ReconfigureFlow
-│   ├── coordinator.py           # DataUpdateCoordinators (5 Stueck)
+│   ├── coordinator.py           # DataUpdateCoordinators (6 Stueck)
 │   ├── entity.py                # ★ Base Entity (KamerplanterEntity) + DeviceInfo-Helper
 │   ├── sensor.py                # Sensor-Entities via EntityDescription
 │   ├── binary_sensor.py         # Binary-Sensor-Entities
@@ -387,7 +387,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
         "data": {
           "poll_interval_plants": "Plants polling interval (seconds)",
           "poll_interval_locations": "Locations polling interval (seconds)",
-          "poll_interval_alerts": "Alerts polling interval (seconds)",
           "poll_interval_tasks": "Tasks polling interval (seconds)"
         }
       }

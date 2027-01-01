@@ -195,7 +195,6 @@ async def test_setup_keeps_the_unique_id_and_wires_the_tasks(hass) -> None:
         "plants": _coord([dict(PLANT)]),
         "tasks": _tasks(_care_task(14)),
         "locations": _coord([]),
-        "alerts": _coord([]),
     }
     added: list[Any] = []
     await async_setup_entry(hass, entry, added.extend)

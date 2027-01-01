@@ -59,7 +59,7 @@ async def _setup_entry(hass) -> tuple[MockConfigEntry, MagicMock, MagicMock]:
     coordinator = _mock_coordinator()
     entry.runtime_data = KamerplanterRuntimeData(
         api=api,
-        coordinators={"tasks": coordinator, "alerts": _mock_coordinator()},
+        coordinators={"tasks": coordinator, "plants": _mock_coordinator()},
     )
     await _async_register_services(hass)
     return entry, api, coordinator

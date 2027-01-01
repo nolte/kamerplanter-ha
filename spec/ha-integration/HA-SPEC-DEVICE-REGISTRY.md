@@ -52,7 +52,7 @@ Das zentrale Hub-Device repraesentiert die Kamerplanter-Instanz. Es ist der Anke
 | **Model** | `"Plant Management Server"` |
 | **via_device** | — (ist Hub) |
 
-**Coordinator-Zuordnung:** AlertCoordinator, TaskCoordinator
+**Coordinator-Zuordnung:** TaskCoordinator
 
 ---
 
@@ -136,14 +136,14 @@ Ein Device pro Tank. Optionale Zuordnung zu einem Standort ueber `suggested_area
 | translation_key | Beschreibung | Unit | state_class | device_class | EntityCategory | Datenquelle |
 |----------------|-------------|------|-------------|-------------|----------------|-------------|
 | `tasks_due_today` | Anzahl heute faelliger Aufgaben | — | MEASUREMENT | — | — | TaskCoordinator: offene Aufgaben (`pending` + `in_progress`, ohne `suggested`) mit Faelligkeitstag heute |
-| `tasks_overdue` | Anzahl ueberfaelliger Aufgaben | — | MEASUREMENT | — | — | AlertCoordinator: offene Aufgaben mit `_days_overdue > 0` (dieselbe Abfrage wie der TaskCoordinator, kein eigener Overdue-Endpoint) |
+| `tasks_overdue` | Anzahl ueberfaelliger Aufgaben | — | MEASUREMENT | — | — | TaskCoordinator: offene Aufgaben mit `_days_overdue > 0` (kein eigener Overdue-Endpoint) |
 | `next_watering` | Pflanze mit der naechsten faelligen Giess-Aufgabe (State = Pflanzenname; Attribute `due_date`, `plant_key`, `task_key`) | — | — | — | — | TaskCoordinator: frueheste offene Giess-Aufgabe |
 
 #### Binary Sensors
 
 | translation_key | Beschreibung | device_class | EntityCategory | Datenquelle |
 |----------------|-------------|-------------|----------------|-------------|
-| `care_overdue` | Mind. eine offene Aufgabe ist ueberfaellig (Attribut `overdue_count`) | PROBLEM | — | AlertCoordinator: `len(overdue_tasks) > 0` |
+| `care_overdue` | Mind. eine offene Aufgabe ist ueberfaellig (Attribut `overdue_count`) | PROBLEM | — | TaskCoordinator: `len(overdue_tasks) > 0` |
 
 Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pflanze und pro Standort). Die Entity `sensor_offline` ist entfernt: das Backend hat keine Quelle fuer einen Sensor-Health-Check. Ein bereits registrierter Eintrag wird beim Setup aus der Entity Registry geloescht.
 
@@ -151,7 +151,7 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 
 | translation_key | Beschreibung | EntityCategory | Aktion |
 |----------------|-------------|----------------|--------|
-| `refresh_all` | Alle Daten sofort aktualisieren | CONFIG | Ruft `async_request_refresh()` auf allen 5 Coordinators auf |
+| `refresh_all` | Alle Daten sofort aktualisieren | CONFIG | Ruft `async_request_refresh()` auf allen 6 Coordinators auf |
 
 #### Calendars
 
@@ -189,7 +189,7 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 
 | translation_key | Beschreibung | device_class | Datenquelle |
 |----------------|-------------|-------------|-------------|
-| `needs_attention` | Pflanze braucht Aufmerksamkeit | PROBLEM | AlertCoordinator: Pflanze hat ueberfaellige Aufgaben. Die Entity wird fuer jede aktive Pflanze angelegt |
+| `needs_attention` | Pflanze braucht Aufmerksamkeit | PROBLEM | TaskCoordinator: Pflanze hat ueberfaellige Aufgaben. Die Entity wird fuer jede aktive Pflanze angelegt |
 
 ---
 
@@ -231,7 +231,7 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 
 | translation_key | Beschreibung | device_class | Datenquelle |
 |----------------|-------------|-------------|-------------|
-| `needs_attention` | Standort braucht Aufmerksamkeit | PROBLEM | AlertCoordinator: ueberfaellige Aufgaben des Standorts oder einer seiner Pflanzen. Nur fuer Standorte mit aktiven Runs oder Pflanzen |
+| `needs_attention` | Standort braucht Aufmerksamkeit | PROBLEM | TaskCoordinator: ueberfaellige Aufgaben des Standorts oder einer seiner Pflanzen. Nur fuer Standorte mit aktiven Runs oder Pflanzen |
 
 ---
 
@@ -263,8 +263,7 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 | **PlantCoordinator** | 300s | Plant Instance | sensor (8 + dynamisch), binary_sensor (1) |
 | **RunCoordinator** | 300s | Planting Run | sensor (6 + dynamisch) |
 | **LocationCoordinator** | 300s | Location, Tank | sensor (11 + dynamisch), binary_sensor (1), sensor (2 Tank) |
-| **AlertCoordinator** | 60s | Server, Plant Instance, Location | binary_sensor (`care_overdue` am Server, `needs_attention` pro Pflanze und Standort), sensor (1 tasks_overdue) |
-| **TaskCoordinator** | 300s | Server | sensor (2: tasks_due_today, next_watering), calendar (1 tasks), todo (1) |
+| **TaskCoordinator** | 300s | Server, Plant Instance, Location | sensor (3: tasks_due_today, tasks_overdue, next_watering), binary_sensor (`care_overdue` am Server, `needs_attention` pro Pflanze und Standort), calendar (1 tasks), todo (1) |
 
 ---
 

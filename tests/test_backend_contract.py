@@ -31,7 +31,6 @@ from custom_components.kamerplanter.const import (
     DOMAIN,
 )
 from custom_components.kamerplanter.coordinator import (
-    KamerplanterAlertCoordinator,
     KamerplanterIpmCoordinator,
     KamerplanterLocationCoordinator,
     KamerplanterPlantCoordinator,
@@ -46,7 +45,6 @@ COORDINATORS = (
     KamerplanterPlantCoordinator,
     KamerplanterLocationCoordinator,
     KamerplanterRunCoordinator,
-    KamerplanterAlertCoordinator,
     KamerplanterTaskCoordinator,
     KamerplanterIpmCoordinator,
     KamerplanterWeatherCoordinator,

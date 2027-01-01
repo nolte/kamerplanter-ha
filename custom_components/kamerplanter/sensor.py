@@ -21,7 +21,6 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from .coordinator import (
-    KamerplanterAlertCoordinator,
     KamerplanterLocationCoordinator,
     KamerplanterPlantCoordinator,
     KamerplanterTaskCoordinator,
@@ -42,6 +41,7 @@ from .helpers import (
     plant_run_watering_date,
     run_schedule_next_dates,
     method_params_volume,
+    overdue_tasks,
     parse_backend_datetime,
     phase_entry_weeks,
     phase_names_match,
@@ -127,7 +127,6 @@ async def async_setup_entry(
     run_coord = coordinators.get("runs")
     loc_coord: KamerplanterLocationCoordinator = coordinators["locations"]
     task_coord: KamerplanterTaskCoordinator = coordinators["tasks"]
-    alert_coord: KamerplanterAlertCoordinator = coordinators["alerts"]
     ipm_coord = coordinators.get("ipm")
 
     entities: list[SensorEntity] = []
@@ -422,7 +421,7 @@ async def async_setup_entry(
     entities.extend(
         [
             TasksDueTodaySensor(task_coord, entry, srv_dev),
-            TasksOverdueSensor(alert_coord, entry, srv_dev),
+            TasksOverdueSensor(task_coord, entry, srv_dev),
             NextWateringSensor(task_coord, entry, srv_dev),
         ]
     )
@@ -2012,7 +2011,7 @@ class TasksOverdueSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
 
     def __init__(
         self,
-        coordinator: KamerplanterAlertCoordinator,
+        coordinator: KamerplanterTaskCoordinator,
         entry: ConfigEntry,
         device_info: DeviceInfo,
     ) -> None:
@@ -2021,20 +2020,12 @@ class TasksOverdueSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        if not self.coordinator.data:
-            self._attr_native_value = 0
-            self._attr_extra_state_attributes = {
-                "plants": [],
-                "oldest_overdue_days": 0,
-            }
-            self.async_write_ha_state()
-            return
-
-        self._attr_native_value = len(self.coordinator.data)
+        overdue = overdue_tasks(self.coordinator.data)
+        self._attr_native_value = len(overdue)
         self._attr_extra_state_attributes = {
-            "plants": [_task_detail(task) for task in self.coordinator.data],
+            "plants": [_task_detail(task) for task in overdue],
             "oldest_overdue_days": max(
-                task["_days_overdue"] for task in self.coordinator.data
+                (task["_days_overdue"] for task in overdue), default=0
             ),
         }
         self.async_write_ha_state()

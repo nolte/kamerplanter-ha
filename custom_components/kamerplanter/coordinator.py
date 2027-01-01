@@ -29,14 +29,12 @@ from .api import (
     KamerplanterValidationError,
 )
 from .const import (
-    CONF_POLL_ALERTS,
     CONF_POLL_IPM,
     CONF_POLL_LOCATIONS,
     CONF_POLL_PLANTS,
     CONF_POLL_TASKS,
     CONF_POLL_WEATHER,
     CONF_TENANT_SLUG,
-    DEFAULT_POLL_ALERTS,
     DEFAULT_POLL_IPM,
     DEFAULT_POLL_LOCATIONS,
     DEFAULT_POLL_PLANTS,
@@ -89,11 +87,7 @@ async def _annotate_tasks(api: KamerplanterApi, tasks: list[dict[str, Any]]) -> 
 
 
 async def _fetch_open_tasks(api: KamerplanterApi) -> list[dict[str, Any]]:
-    """Read all open tasks and enrich them for the entities.
-
-    Single entry point for task data, shared by the task and alert coordinators
-    so both classify due dates the same way.
-    """
+    """Read all open tasks and enrich them for the entities."""
     # The API client bounds each page read itself, so this needs no budget.
     tasks = await api.async_get_open_tasks()
     normalize_tasks(tasks)
@@ -745,36 +739,6 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                 return locations
 
 
-class KamerplanterAlertCoordinator(KamerplanterCoordinator):
-    """Coordinator for alerts: open tasks due before today, oldest first.
-
-    Derived from the open tasks instead of ``GET /tasks/overdue``, which omits
-    started tasks and lists a task due earlier today as overdue already.
-    """
-
-    def __init__(
-        self, hass: HomeAssistant, entry: ConfigEntry, api: KamerplanterApi
-    ) -> None:
-        interval = entry.options.get(CONF_POLL_ALERTS, DEFAULT_POLL_ALERTS)
-        super().__init__(
-            hass,
-            _LOGGER,
-            name=f"{DOMAIN}_alerts",
-            config_entry=entry,
-            update_interval=timedelta(seconds=interval),
-            always_update=False,
-        )
-        self.api = api
-
-    async def _async_update_data(self) -> list[dict[str, Any]]:
-        with self._backend_errors():
-            tasks = await _fetch_open_tasks(self.api)
-            return sorted(
-                (task for task in tasks if (task["_days_overdue"] or 0) > 0),
-                key=lambda task: task["_due_at"],
-            )
-
-
 class KamerplanterRunCoordinator(KamerplanterCoordinator):
     """Coordinator for planting run data."""
 
@@ -853,7 +817,12 @@ class KamerplanterRunCoordinator(KamerplanterCoordinator):
 
 
 class KamerplanterTaskCoordinator(KamerplanterCoordinator):
-    """Coordinator for open tasks (pending and in progress)."""
+    """Coordinator for open tasks (pending and in progress).
+
+    The only reader of tasks: the overdue ones are derived from its data (see
+    ``overdue_tasks``) instead of ``GET /tasks/overdue``, which omits started
+    tasks and lists a task due earlier today as overdue already.
+    """
 
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, api: KamerplanterApi

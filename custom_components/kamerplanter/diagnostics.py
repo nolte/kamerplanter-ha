@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_API_KEY
+from .helpers import overdue_tasks
 
 TO_REDACT = {CONF_API_KEY, "password", "token"}
 
@@ -32,7 +33,7 @@ async def async_get_config_entry_diagnostics(
             ]
         ),
         "run_count": len(coordinators["runs"].data or []),
-        "active_alerts": len(coordinators["alerts"].data or []),
+        "active_alerts": len(overdue_tasks(coordinators["tasks"].data)),
         "pending_tasks": len(coordinators["tasks"].data or []),
         "site_weather_count": len(coordinators["weather"].data or []),
         "coordinator_update_intervals": {

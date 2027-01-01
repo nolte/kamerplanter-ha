@@ -629,7 +629,7 @@ def normalize_tasks(tasks: Sequence[MutableMapping[str, Any]] | None) -> None:
     - ``plant_key`` / ``location_key``: only when the task is linked to one
 
     ``_days_overdue`` belongs in the data rather than in the consumers: the
-    coordinators only notify on changed data, so without it nothing would
+    coordinator only notifies on changed data, so without it nothing would
     re-classify a task when the day changes.
     """
     today = dt_util.now().date()
@@ -644,6 +644,14 @@ def normalize_tasks(tasks: Sequence[MutableMapping[str, Any]] | None) -> None:
         key_field = _TASK_ENTITY_KEY_FIELDS.get(task.get("entity_type") or "")
         if key_field and task.get("entity_key"):
             task[key_field] = task["entity_key"]
+
+
+def overdue_tasks(tasks: Sequence[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Return the normalized tasks due before today, oldest first."""
+    return sorted(
+        (task for task in tasks or [] if (task["_days_overdue"] or 0) > 0),
+        key=lambda task: task["_due_at"],
+    )
 
 
 def drop_duplicate_care_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:

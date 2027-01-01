@@ -23,7 +23,6 @@ from custom_components.kamerplanter.binary_sensor import (
 )
 from custom_components.kamerplanter.calendar import KamerplanterTaskCalendar
 from custom_components.kamerplanter.coordinator import (
-    KamerplanterAlertCoordinator,
     KamerplanterTaskCoordinator,
 )
 from custom_components.kamerplanter.helpers import (
@@ -161,7 +160,7 @@ def test_tank_task_does_not_borrow_a_plant_name() -> None:
 
 
 async def test_each_task_falls_into_one_due_class(hass) -> None:
-    """Both coordinators split the same list by the local calendar day."""
+    """The sensors split the same list by the local calendar day."""
 
     def _tasks() -> list[dict[str, Any]]:
         return [
@@ -176,7 +175,6 @@ async def test_each_task_falls_into_one_due_class(hass) -> None:
         ]
 
     open_tasks = await _fetch(hass, KamerplanterTaskCoordinator, _tasks())
-    alerts = await _fetch(hass, KamerplanterAlertCoordinator, _tasks())
 
     due = _update(TasksDueTodaySensor(_coord(open_tasks), _entry(), MagicMock()))
     attrs = due.extra_state_attributes
@@ -191,7 +189,7 @@ async def test_each_task_falls_into_one_due_class(hass) -> None:
     assert attrs["plants"][0]["due_date"] == "2026-06-10T23:30:00Z"
     assert attrs["plants"][0]["due_date_local"] == "2026-06-11"
 
-    overdue = _update(TasksOverdueSensor(_coord(alerts), _entry(), MagicMock()))
+    overdue = _update(TasksOverdueSensor(_coord(open_tasks), _entry(), MagicMock()))
     attrs = overdue.extra_state_attributes
     assert overdue.native_value == 2
     assert [p["task_key"] for p in attrs["plants"]] == ["overdue_old", "overdue_new"]
@@ -256,7 +254,7 @@ async def test_empty_list_replaces_restored_value(hass) -> None:
 
 async def test_attention_sensors_follow_overdue_tasks(hass) -> None:
     """A plant task creates the plant sensor and flags the plant's location."""
-    alerts = _coord(
+    tasks = _coord(
         _normalized(
             _task(
                 "a",
@@ -269,6 +267,13 @@ async def test_attention_sensors_follow_overdue_tasks(hass) -> None:
             ),
             # Same key as a location, but it is a tank.
             _task("c", "2026-06-01T00:00:00Z", entity_type="tank", entity_key="shelf"),
+            # Open, but not overdue.
+            _task(
+                "d",
+                "2026-06-11T08:00:00Z",
+                entity_type="plant_instance",
+                entity_key="p2",
+            ),
         )
     )
     locations = [
@@ -278,7 +283,7 @@ async def test_attention_sensors_follow_overdue_tasks(hass) -> None:
     ]
     entry = _entry()
     entry.runtime_data.coordinators = {
-        "alerts": alerts,
+        "tasks": tasks,
         "plants": _coord([{"key": "p1"}, {"key": "p2"}]),
         "locations": _coord(locations),
     }

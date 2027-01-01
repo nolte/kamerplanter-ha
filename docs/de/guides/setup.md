@@ -5,7 +5,7 @@ audience:
   - ha-end-users
 content_mode: how-to
 track: user-docs
-last_updated: 2026-12-27
+last_updated: 2027-01-01
 ---
 # Einrichtung
 
@@ -114,10 +114,9 @@ Konfigurierbar unter **Einstellungen** > **Integrationen** > **Kamerplanter** > 
 |-------------|----------|---------|-------|
 | **Plant** | 300s | 120s | Pflanzen, Phasen, Dosierungen (steuert auch den Run-Coordinator) |
 | **Location** | 300s | 120s | Standorte, Tanks, Füllstände |
-| **Alert** | 60s | 30s | Überfällige Aufgaben |
-| **Task** | 300s | 120s | Offene Aufgaben (anstehend und begonnen) |
+| **Task** | 300s | 120s | Offene Aufgaben (anstehend und begonnen), auch die überfälligen |
 | **IPM** (Integrierter Pflanzenschutz) | 120s | 60s | Schädlingsdruck, Karenz (Wartezeit vor der Ernte), Erntesicherheit |
 | **Weather** | 1800s | 600s | Frostvorhersage pro Standort |
 
-!!! tip "Warnungen häufiger abrufen"
-    Der Alert-Coordinator hat bewusst ein kürzeres Standard-Intervall (60s), damit zeitkritische Benachrichtigungen schneller ankommen.
+!!! tip "Überfällige Aufgaben früher sehen"
+    Überfällige Aufgaben stammen aus demselben Abruf wie alle anderen Aufgaben. Das eigene Alarm-Intervall früherer Versionen gibt es nicht mehr; ein von dir gesetzter Wert hat keine Wirkung mehr. Um überfällige Aufgaben früher zu sehen, verkürze das Task-Intervall.
