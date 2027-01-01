@@ -4,7 +4,7 @@ audience:
   - ha-end-users
 content_mode: how-to
 track: user-docs
-last_updated: 2026-12-27
+last_updated: 2027-01-01
 ---
 # Automationen
 
@@ -97,10 +97,11 @@ action:
 
 ## Actionable Care Notification
 
-Pflege-Erinnerungen mit Aktions-Buttons direkt in der Benachrichtigung — erledigt oder verwerfen. Das Event `kamerplanter_notification` sendet das Kamerplanter-Backend, wenn dort der Home-Assistant-Kanal eingerichtet ist:
+Pflege-Erinnerungen mit Aktions-Buttons direkt in der Benachrichtigung — erledigt oder verwerfen. Das Event `kamerplanter_notification` sendet das Kamerplanter-Backend, wenn dort der Home-Assistant-Kanal eingerichtet ist. Das Beispiel braucht ein Backend nach v0.6.1, denn ältere senden das Event ohne Benachrichtigungs-Key:
 
 ```yaml
 alias: "KP: Pflege-Erinnerung"
+mode: parallel
 trigger:
   - platform: event
     event_type: kamerplanter_notification
@@ -108,20 +109,47 @@ condition:
   - condition: template
     value_template: "{{ trigger.event.data.type.startswith('care.') }}"
 action:
+  - variables:
+      keys: "{{ trigger.event.data.notification_key }}|{{ trigger.event.data.data.task_key | default('', true) }}"
   - service: notify.mobile_app_phone
     data:
       title: "{{ trigger.event.data.title }}"
       message: "{{ trigger.event.data.body }}"
       data:
         actions:
-          - action: "CONFIRM_CARE_{{ trigger.event.data.notification_key }}"
+          - action: "CONFIRM_CARE|{{ keys }}"
             title: "Erledigt"
-          - action: "SKIP_CARE_{{ trigger.event.data.notification_key }}"
+          - action: "SKIP_CARE|{{ keys }}"
             title: "Verwerfen"
 ```
 
+Eine zweite Automation verarbeitet den Tipp. Sie liest beide Keys aus dem Button und ruft [`kamerplanter.confirm_care`](services.md#kamerplanterconfirm_care) auf:
+
+```yaml
+alias: "KP: Antwort auf Pflege-Erinnerung"
+mode: parallel
+trigger:
+  - platform: event
+    event_type: mobile_app_notification_action
+condition:
+  - condition: template
+    value_template: "{{ trigger.event.data.action.startswith(('CONFIRM_CARE|', 'SKIP_CARE|')) }}"
+action:
+  - service: kamerplanter.confirm_care
+    data:
+      notification_key: "{{ trigger.event.data.action.split('|')[1] }}"
+      task_key: "{{ trigger.event.data.action.split('|')[2] }}"
+      action: "{{ 'confirmed' if trigger.event.data.action.startswith('CONFIRM') else 'skipped' }}"
+```
+
 !!! info "Actionable Notifications"
-    Die Aktions-Buttons funktionieren mit der HA Companion App. Zum Bestätigen verwendest du den Service [`kamerplanter.confirm_care`](services.md#kamerplanterconfirm_care).
+    Die Aktions-Buttons funktionieren mit der HA Companion App. Schlägt der Service fehl, zum Beispiel weil die Erinnerung noch nicht fällig ist, findest du den Grund im Trace der zweiten Automation. Auf dem Handy bekommst du keine Meldung.
+
+!!! warning "Der Push von Kamerplanter selbst reicht nicht"
+    Ist im Home-Assistant-Kanal der mobile Push aktiv, schickt das Backend eine eigene Nachricht an dein Handy. Ihr Button „Done“ verrät nicht, zu welcher Benachrichtigung er gehört, und die Integration reagiert nicht darauf. Du brauchst also beide Automationen. Schalte den mobilen Push im Kanal aus, damit du nicht jede Erinnerung doppelt bekommst.
+
+!!! note "Mehrere fällige Pflanzen"
+    Sind mindestens zwei Pflanzen fällig, senden Backends nach v0.6.1 eine Zusammenfassung statt einzelner Erinnerungen. Ihr Event heißt `kamerplanter_care_summary`. Jeder Eintrag in `data.reminders` hat einen eigenen `notification_key` und `task_key`. Schalte im Kanal die Bündelung aus, wenn du einzelne Erinnerungen mit Buttons möchtest.
 
 ---
 

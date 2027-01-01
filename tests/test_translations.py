@@ -111,6 +111,19 @@ def test_service_errors_are_translated(name) -> None:
         "water_channel_failed": {"plant", "error"},
         "confirm_care_forbidden": set(),
         "confirm_care_failed": {"notification", "error"},
+        "confirm_care_not_due": {"due_date"},
+        "confirm_care_target_required": set(),
+        "confirm_care_target_conflict": set(),
+        "confirm_care_needs_plant": {"fields"},
+        "confirm_care_dismiss_needs_notification": set(),
+        "confirm_care_unknown_plant_fields": {"fields"},
+        "confirm_care_reminder_type_required": set(),
+        "confirm_care_measurements_not_recorded": {"fields", "reminder_type"},
+        "care_outcome_unknown": {"error"},
+        "care_plant_other_instance": {"entry_id"},
+        "care_plant_required": set(),
+        "care_plant_not_found": {"target"},
+        "plant_care_failed": {"plant", "error"},
     }
     for key, placeholders in expected.items():
         message = exceptions[key]["message"]
@@ -130,7 +143,21 @@ def test_selector_options_are_translated(name) -> None:
                 assert set(selectors[key]["options"]) == {
                     option["value"] for option in select["options"]
                 }
-    assert seen == set(selectors) == {"care_action", "application_method"}
+    assert (
+        seen
+        == set(selectors)
+        == {"care_action", "care_reminder_type", "application_method"}
+    )
+
+
+@pytest.mark.parametrize("name", _LANGUAGE_FILES)
+def test_every_service_field_is_translated(name) -> None:
+    """services.yaml and the texts name the same services and fields."""
+    texts = _load(name)["services"]
+    services = yaml.safe_load((_BASE / "services.yaml").read_text())
+    for service in ("confirm_care", "snooze_care"):
+        assert set(texts[service]["fields"]) == set(services[service]["fields"])
+        assert service in _load("icons.json")["services"]
 
 
 def test_skipped_care_is_labelled_as_dismissal() -> None:

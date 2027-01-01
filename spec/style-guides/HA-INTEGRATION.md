@@ -479,9 +479,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
     },
     "confirm_care": {
       "name": "Confirm Care",
-      "description": "Confirm a care reminder as completed, or only dismiss its notification. To skip a task, use skip_task.",
+      "description": "Confirm a care reminder as completed, or only dismiss its notification. Provide either a notification key or a plant with a reminder type. To skip a task, use skip_task.",
       "fields": {
-        "notification_key": { "name": "Notification Key", "description": "Key of the notification." },
+        "notification_key": { "name": "Notification Key", "description": "Key of the notification. Use it instead of a plant." },
         "action": { "name": "Action", "description": "\"Confirmed\" completes the care reminder. \"Dismissed\" (value: skipped) only dismisses the notification and leaves the care task open; use skip_task to skip a task." }
       }
     }
@@ -489,7 +489,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 }
 ```
 
-Das Beispiel ist ein Auszug. Die Integration registriert 8 Services: `refresh_data`, `clear_cache`, `fill_tank`, `water_channel`, `confirm_care`, `start_task`, `complete_task` und `skip_task`. Jeder Service und jedes Feld aus `services.yaml` braucht einen Eintrag in `strings.json`.
+Das Beispiel ist ein Auszug. Die Integration registriert 9 Services: `refresh_data`, `clear_cache`, `fill_tank`, `water_channel`, `confirm_care`, `snooze_care`, `start_task`, `complete_task` und `skip_task`. Jeder Service und jedes Feld aus `services.yaml` braucht einen Eintrag in `strings.json`.
 
 ### 7.2 icons.json
 
@@ -546,6 +546,7 @@ Das Beispiel ist ein Auszug. Die Integration registriert 8 Services: `refresh_da
     "fill_tank": { "service": "mdi:water-plus" },
     "water_channel": { "service": "mdi:watering-can" },
     "confirm_care": { "service": "mdi:check-circle" },
+    "snooze_care": { "service": "mdi:bell-sleep" },
     "start_task": { "service": "mdi:play-circle-outline" },
     "complete_task": { "service": "mdi:check-circle-outline" },
     "skip_task": { "service": "mdi:skip-next-circle-outline" }

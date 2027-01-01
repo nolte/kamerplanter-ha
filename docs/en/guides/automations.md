@@ -4,7 +4,7 @@ audience:
   - ha-end-users
 content_mode: how-to
 track: user-docs
-last_updated: 2026-12-27
+last_updated: 2027-01-01
 ---
 # Automations
 
@@ -97,10 +97,11 @@ action:
 
 ## Actionable Care Notification
 
-Care reminders with action buttons directly in the notification — Done or Dismiss. The `kamerplanter_notification` event is fired by the Kamerplanter backend when its Home Assistant channel is set up:
+Care reminders with action buttons directly in the notification — Done or Dismiss. The `kamerplanter_notification` event is fired by the Kamerplanter backend when its Home Assistant channel is set up. This example needs a backend newer than v0.6.1, because older ones send the event without a notification key:
 
 ```yaml
 alias: "KP: Care Reminder"
+mode: parallel
 trigger:
   - platform: event
     event_type: kamerplanter_notification
@@ -108,20 +109,47 @@ condition:
   - condition: template
     value_template: "{{ trigger.event.data.type.startswith('care.') }}"
 action:
+  - variables:
+      keys: "{{ trigger.event.data.notification_key }}|{{ trigger.event.data.data.task_key | default('', true) }}"
   - service: notify.mobile_app_phone
     data:
       title: "{{ trigger.event.data.title }}"
       message: "{{ trigger.event.data.body }}"
       data:
         actions:
-          - action: "CONFIRM_CARE_{{ trigger.event.data.notification_key }}"
+          - action: "CONFIRM_CARE|{{ keys }}"
             title: "Done"
-          - action: "SKIP_CARE_{{ trigger.event.data.notification_key }}"
+          - action: "SKIP_CARE|{{ keys }}"
             title: "Dismiss"
 ```
 
+A second automation handles the tap. It reads both keys from the button and calls [`kamerplanter.confirm_care`](services.md#kamerplanterconfirm_care):
+
+```yaml
+alias: "KP: Care Reminder Response"
+mode: parallel
+trigger:
+  - platform: event
+    event_type: mobile_app_notification_action
+condition:
+  - condition: template
+    value_template: "{{ trigger.event.data.action.startswith(('CONFIRM_CARE|', 'SKIP_CARE|')) }}"
+action:
+  - service: kamerplanter.confirm_care
+    data:
+      notification_key: "{{ trigger.event.data.action.split('|')[1] }}"
+      task_key: "{{ trigger.event.data.action.split('|')[2] }}"
+      action: "{{ 'confirmed' if trigger.event.data.action.startswith('CONFIRM') else 'skipped' }}"
+```
+
 !!! info "Actionable notifications"
-    The action buttons work with the HA Companion App. To confirm, use the [`kamerplanter.confirm_care`](services.md#kamerplanterconfirm_care) service.
+    The action buttons work with the HA Companion App. If the service fails, for example because the reminder is not due yet, you find the reason in the trace of the second automation. You get no message on your phone.
+
+!!! warning "The push sent by Kamerplanter itself is not enough"
+    With mobile push enabled in its Home Assistant channel, the backend sends its own message to your phone. Its "Done" button does not say which notification it belongs to, and the integration does not react to it. So you need both automations. Disable mobile push in the channel to avoid getting each reminder twice.
+
+!!! note "Several plants due"
+    If at least two plants are due, backends newer than v0.6.1 send one summary instead of single reminders. Its event is `kamerplanter_care_summary`. Each entry in `data.reminders` has its own `notification_key` and `task_key`. Disable batching in the channel if you want single reminders with buttons.
 
 ---
 

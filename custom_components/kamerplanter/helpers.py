@@ -16,6 +16,8 @@ from datetime import date, datetime, time, timezone
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .api import KamerplanterApi, KamerplanterPhotoRequiredError
@@ -269,8 +271,6 @@ def resolve_entry_id(hass: HomeAssistant, call_data: dict[str, Any]) -> str | No
 
     entity_id = call_data.get("entity_id")
     if entity_id:
-        from homeassistant.helpers import entity_registry as er
-
         registry = er.async_get(hass)
         entry = registry.async_get(str(entity_id))
         if entry and entry.config_entry_id:
@@ -280,6 +280,38 @@ def resolve_entry_id(hass: HomeAssistant, call_data: dict[str, Any]) -> str | No
     if len(entries) == 1:
         return entries[0].entry_id
     return None
+
+
+def resolve_plant(hass: HomeAssistant, call_data: Mapping[str, Any]) -> tuple[str, str]:
+    """Resolve (config entry id, plant key) from a plant device or entity.
+
+    Both go through the device registry: the plant device carries the entry and
+    the plant in its identifier, so the right instance is found as well.
+    """
+    device_id = call_data.get("device_id")
+    entity_id = call_data.get("entity_id")
+    if bool(device_id) == bool(entity_id) or isinstance(device_id or entity_id, list):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="care_plant_required"
+        )
+    if entity_id:
+        entity = er.async_get(hass).async_get(str(entity_id))
+        device_id = entity.device_id if entity else None
+    device = dr.async_get(hass).async_get(str(device_id)) if device_id else None
+    for ident in device.identifiers if device else ():
+        # Other integrations may use identifiers of any length.
+        if ident[0] != DOMAIN:
+            continue
+        identifier = ident[1]
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            prefix = f"{entry.entry_id}_plant_"
+            if identifier.startswith(prefix):
+                return entry.entry_id, identifier.removeprefix(prefix)
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="care_plant_not_found",
+        translation_placeholders={"target": str(entity_id or call_data["device_id"])},
+    )
 
 
 # ---------------------------------------------------------------------------

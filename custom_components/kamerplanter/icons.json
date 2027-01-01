@@ -57,6 +57,7 @@
     "fill_tank": { "service": "mdi:water-plus" },
     "water_channel": { "service": "mdi:watering-can" },
     "confirm_care": { "service": "mdi:check-circle" },
+    "snooze_care": { "service": "mdi:bell-sleep" },
     "start_task": { "service": "mdi:play-circle-outline" },
     "complete_task": { "service": "mdi:check-circle-outline" },
     "skip_task": { "service": "mdi:skip-next-circle-outline" }

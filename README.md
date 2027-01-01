@@ -137,13 +137,36 @@ data:
 
 ### `kamerplanter.confirm_care`
 
-Confirms a care reminder (`confirmed`) or dismisses its notification (`skipped`; the care task stays open). Designed for actionable notifications via the HA Companion App.
+Confirms a care reminder (`confirmed`) or dismisses its notification (`skipped`; the care task stays open). Target it by notification, for actionable notifications via the HA Companion App:
 
 ```yaml
 service: kamerplanter.confirm_care
 data:
   notification_key: "notif_20260321_abc123"
+  task_key: "task_20260321_abc123"  # data.task_key of the notification event
   action: confirmed
+```
+
+Or by plant (`entity_id` or `device_id`), with optional `notes`, `volume_liters`, `measured_ec` and `measured_ph`:
+
+```yaml
+service: kamerplanter.confirm_care
+data:
+  entity_id: sensor.northern_lights_phase  # example ID, any entity of the plant
+  reminder_type: watering
+  volume_liters: 0.5
+```
+
+### `kamerplanter.snooze_care`
+
+Postpones a care reminder of a plant by 1 to 7 days.
+
+```yaml
+service: kamerplanter.snooze_care
+data:
+  entity_id: sensor.northern_lights_phase  # example ID
+  reminder_type: fertilizing
+  snooze_days: 2
 ```
 
 ### `kamerplanter.start_task` / `kamerplanter.complete_task` / `kamerplanter.skip_task`
@@ -187,27 +210,7 @@ automation:
         entity_id: sensor.northern_lights_drip_a  # example ID
 ```
 
-**Actionable care notification:**
-```yaml
-automation:
-  trigger:
-    - platform: event
-      event_type: kamerplanter_notification  # fired by the backend's Home Assistant channel
-  condition:
-    - condition: template
-      value_template: "{{ trigger.event.data.type.startswith('care.') }}"
-  action:
-    - service: notify.mobile_app_phone
-      data:
-        title: "{{ trigger.event.data.title }}"
-        message: "{{ trigger.event.data.body }}"
-        data:
-          actions:
-            - action: "CONFIRM_CARE_{{ trigger.event.data.notification_key }}"
-              title: "Done"
-            - action: "SKIP_CARE_{{ trigger.event.data.notification_key }}"
-              title: "Dismiss"
-```
+**Actionable care notification:** two automations, one that sends the buttons and one that handles the tap. See [Automations](docs/en/guides/automations.md#actionable-care-notification) for the complete example.
 
 ## Events
 

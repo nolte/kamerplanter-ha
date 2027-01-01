@@ -395,15 +395,77 @@
     },
     "confirm_care": {
       "name": "Confirm Care",
-      "description": "Confirm a care reminder as completed, or only dismiss its notification. To skip a task, use skip_task.",
+      "description": "Confirm a care reminder as completed, or only dismiss its notification. Provide either a notification key or a plant with a reminder type. To skip a task, use skip_task.",
       "fields": {
         "notification_key": {
           "name": "Notification Key",
-          "description": "Key of the notification."
+          "description": "Key of the notification. Use it instead of a plant."
+        },
+        "task_key": {
+          "name": "Task Key",
+          "description": "The data.task_key of the notification event. With it exactly the announced reminder is confirmed. Only with a notification key."
         },
         "action": {
           "name": "Action",
           "description": "\"Confirmed\" completes the care reminder. \"Dismissed\" (value: skipped) only dismisses the notification and leaves the care task open; use skip_task to skip a task."
+        },
+        "device_id": {
+          "name": "Plant Device",
+          "description": "Device of the plant. Use it instead of a notification key."
+        },
+        "entity_id": {
+          "name": "Plant Entity",
+          "description": "Any entity of the plant, as an alternative to its device."
+        },
+        "reminder_type": {
+          "name": "Reminder Type",
+          "description": "The kind of care you did. Needed with a plant."
+        },
+        "volume_liters": {
+          "name": "Volume (Liters)",
+          "description": "Watered volume, for watering and fertilizing of a plant only. Without it Kamerplanter logs 1 liter."
+        },
+        "measured_ec": {
+          "name": "Measured EC (mS/cm)",
+          "description": "EC value of the solution, for watering and fertilizing of a plant only."
+        },
+        "measured_ph": {
+          "name": "Measured pH",
+          "description": "pH value of the solution, for watering and fertilizing of a plant only."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Optional remarks. Only with a plant."
+        },
+        "entry_id": {
+          "name": "Config Entry ID",
+          "description": "Target a specific Kamerplanter instance. Needed for a notification key with multiple instances."
+        }
+      }
+    },
+    "snooze_care": {
+      "name": "Snooze Care",
+      "description": "Postpone a care reminder of a plant by 1 to 7 days.",
+      "fields": {
+        "device_id": {
+          "name": "Plant Device",
+          "description": "Device of the plant. Provide either the device or an entity."
+        },
+        "entity_id": {
+          "name": "Plant Entity",
+          "description": "Any entity of the plant, as an alternative to its device."
+        },
+        "reminder_type": {
+          "name": "Reminder Type",
+          "description": "The kind of care to postpone."
+        },
+        "snooze_days": {
+          "name": "Days",
+          "description": "Number of days to postpone the reminder."
+        },
+        "entry_id": {
+          "name": "Config Entry ID",
+          "description": "Target a specific Kamerplanter instance. Optional, because the plant already determines it."
         }
       }
     },
@@ -485,13 +547,52 @@
       "message": "Failed to create the watering log for plant {plant}: {error}"
     },
     "confirm_care_forbidden": {
-      "message": "Your Kamerplanter role may not confirm care reminders. Use an API key of an account that may edit."
+      "message": "Your Kamerplanter role may not confirm or snooze care reminders. Use an API key of an account that may edit."
     },
     "confirm_care_failed": {
       "message": "Failed to process care notification {notification}: {error}"
     },
     "confirm_care_not_found": {
       "message": "Care notification {notification} was not found. The backend only finds notifications addressed to the account the API key belongs to."
+    },
+    "confirm_care_not_due": {
+      "message": "This care reminder is not due until {due_date}. If you did the care early, confirm it by plant: provide the plant (device or entity) and the reminder type instead of the notification key."
+    },
+    "confirm_care_target_required": {
+      "message": "Provide what to confirm: either a notification key, or a plant (device or entity) with a reminder type."
+    },
+    "confirm_care_target_conflict": {
+      "message": "Provide either a notification key or a plant with a reminder type, not both."
+    },
+    "confirm_care_needs_plant": {
+      "message": "These fields cannot be used with a notification key: {fields}. Provide the plant (device or entity) instead of the notification key."
+    },
+    "confirm_care_dismiss_needs_notification": {
+      "message": "Only a notification can be dismissed. Provide its notification key, or use snooze_care to postpone the care of a plant."
+    },
+    "confirm_care_unknown_plant_fields": {
+      "message": "These fields cannot be used when confirming by plant: {fields}."
+    },
+    "confirm_care_reminder_type_required": {
+      "message": "Provide the reminder type to confirm the care of a plant."
+    },
+    "confirm_care_measurements_not_recorded": {
+      "message": "Kamerplanter does not record these fields for {reminder_type}: {fields}. They apply to watering and fertilizing only."
+    },
+    "care_plant_required": {
+      "message": "Provide exactly one plant: either its device or one of its entities."
+    },
+    "care_plant_not_found": {
+      "message": "{target} does not belong to a Kamerplanter plant. Choose the device of a plant or one of its entities."
+    },
+    "plant_care_failed": {
+      "message": "Kamerplanter did not accept the care request for plant {plant}: {error}"
+    },
+    "care_outcome_unknown": {
+      "message": "The care request could not be confirmed as completed: {error}. Check in Kamerplanter before repeating it, otherwise the care may be recorded twice."
+    },
+    "care_plant_other_instance": {
+      "message": "The plant does not belong to the Kamerplanter instance with the config entry ID {entry_id}. Remove the ID or choose a plant of that instance."
     }
   },
   "selector": {
@@ -499,6 +600,23 @@
       "options": {
         "confirmed": "Confirmed",
         "skipped": "Dismissed"
+      }
+    },
+    "care_reminder_type": {
+      "options": {
+        "watering": "Watering",
+        "fertilizing": "Fertilizing",
+        "repotting": "Repotting",
+        "pest_check": "Pest check",
+        "location_check": "Location check",
+        "humidity_check": "Humidity check",
+        "deadheading": "Deadheading",
+        "tuber_dig": "Lift tubers",
+        "storage_check": "Storage check",
+        "spring_uncover": "Remove winter protection",
+        "winter_protection": "Apply winter protection",
+        "dormancy_health_check": "Dormancy check",
+        "quarter_climate_check": "Winter-quarter climate check"
       }
     },
     "application_method": {

@@ -5,7 +5,7 @@ audience:
   - self-hosting-admin
 content_mode: meta
 track: user-docs
-last_updated: 2026-07-23
+last_updated: 2027-01-01
 ---
 # Kamerplanter Home Assistant Integration
 
@@ -37,7 +37,7 @@ flowchart LR
 - :bell: **Pflege-Erinnerungen** — Binary Sensors für überfällige Pflege, Events für Benachrichtigungen
 - :snowflake: **Frostwarnung** — proaktive Frostvorhersage pro Standort als Binary Sensor
 - :art: **5 Custom Lovelace Cards** — Plant, Mix, Tank, Care, Houseplant Card (auto-registriert)
-- :gear: **8 Services** — Tank füllen, Kanal gießen, Pflege bestätigen, Aufgaben starten/abschließen/überspringen, Daten aktualisieren, Cache leeren
+- :gear: **9 Services** — Tank füllen, Kanal gießen, Pflege bestätigen/verschieben, Aufgaben starten/abschließen/überspringen, Daten aktualisieren, Cache leeren
 
 !!! info "7 unabhängige Coordinators"
     Die Integration nutzt **7 separate Coordinators** (Plant, Location, Run, Alert, Task, IPM (Integrierter Pflanzenschutz), Weather) mit unabhängigen Polling-Intervallen. Zeitkritische Alerts kommen so schneller an als Stammdaten.

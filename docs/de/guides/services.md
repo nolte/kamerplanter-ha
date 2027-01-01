@@ -5,11 +5,11 @@ audience:
   - self-hosting-admin
 content_mode: reference
 track: user-docs
-last_updated: 2026-12-27
+last_updated: 2027-01-01
 ---
 # Services
 
-Die Integration stellt 8 Services bereit. Nutze diese Services in Automationen, Scripts und der Entwicklerkonsole.
+Die Integration stellt 9 Services bereit. Nutze diese Services in Automationen, Scripts und der Entwicklerkonsole.
 
 !!! note "Entity-IDs sind Beispiele"
     Home Assistant bildet die Entity-IDs aus dem Gerätenamen und dem Namen der Entity in deiner HA-Sprache. Deine IDs weichen deshalb von den Beispielen ab. Wähle die Entity in der Entwicklerkonsole aus, statt die ID abzutippen.
@@ -80,31 +80,107 @@ data:
 
 ## `kamerplanter.confirm_care`
 
-Bestätigt eine Pflege-Erinnerung oder verwirft ihre Benachrichtigung. Der Service zielt auf Actionable Notifications über die HA Companion App.
+Bestätigt erledigte Pflege oder verwirft die Benachrichtigung einer Pflege-Erinnerung. Es gibt zwei Wege. Nutze pro Aufruf genau einen:
 
-!!! info "Actionable Notifications"
-    Das sind interaktive Benachrichtigungen mit Antwort-Buttons. Du tippst direkt in der Benachrichtigung auf eine Aktion.
+- **Über die Benachrichtigung:** für Aktions-Buttons in einer Benachrichtigung auf deinem Handy.
+- **Über die Pflanze:** für alle anderen Automationen und für Pflege, die du schon früher erledigt hast.
+
+### Über die Benachrichtigung
 
 ```yaml
 service: kamerplanter.confirm_care
 data:
   notification_key: "notif_20260321_abc123"
+  task_key: "task_20260321_abc123"
   action: confirmed
 ```
 
 | Parameter | Pflicht | Beschreibung |
 |-----------|---------|-------------|
 | `notification_key` | Ja | Key der Benachrichtigung |
+| `task_key` | Nein | Der Wert `data.task_key` aus dem Benachrichtigungs-Event. Damit bestätigt das Backend genau die angekündigte Erinnerung. Backends bis v0.6.1 senden den Wert nicht und ignorieren ihn |
 | `action` | Nein | `confirmed` (Standard) bestätigt die Pflege. `skipped` verwirft nur die Benachrichtigung |
+| `entry_id` | Nein | ID des Konfigurationseintrags. Nur bei mehreren Instanzen nötig |
+
+!!! warning "Backends bis v0.6.1 senden keinen Key"
+    In ihrem Event `kamerplanter_notification` ist `notification_key` leer. Eine Automation kann dann nicht über die Benachrichtigung bestätigen. Bestätige stattdessen über die Pflanze.
 
 !!! note "Nur eigene Benachrichtigungen"
     Das Backend findet nur Benachrichtigungen, die an das Konto des API-Schlüssels gerichtet sind. Für die Benachrichtigung eines anderen Kontos bekommst du die Meldung, dass sie nicht gefunden wurde.
 
+!!! note "Noch nicht fällige Erinnerungen"
+    Backends nach v0.6.1 bestätigen eine Erinnerung nicht vor ihrem Fälligkeitstag. Die Fehlermeldung nennt dir das Datum. Hast du die Pflege schon früher erledigt? Dann bestätige sie über die Pflanze.
+
 !!! warning "`skipped` überspringt keine Aufgabe"
-    Mit `skipped` bleibt die Pflege-Aufgabe offen und fällig. Um eine Aufgabe wirklich zu überspringen, nutze [`skip_task`](#kamerplanterskip_task).
+    Mit `skipped` bleibt die Pflege-Aufgabe offen und fällig. Um eine Aufgabe wirklich zu überspringen, nutze [`skip_task`](#kamerplanterskip_task). Um die Pflege zu verschieben, nutze [`snooze_care`](#kamerplantersnooze_care).
 
 !!! example "In Kombination mit Actionable Notification"
     Siehe [Automationen: Actionable Care Notification](automations.md#actionable-care-notification) für ein vollständiges Beispiel.
+
+### Über die Pflanze
+
+```yaml
+service: kamerplanter.confirm_care
+data:
+  entity_id: sensor.northern_lights_phase  # Beispiel-ID, beliebige Entity der Pflanze
+  reminder_type: watering
+  volume_liters: 0.5
+  notes: "Erde war sehr trocken"
+```
+
+| Parameter | Pflicht | Beschreibung |
+|-----------|---------|-------------|
+| `device_id` | Ja* | Gerät der Pflanze |
+| `entity_id` | Ja* | Eine beliebige Entity der Pflanze |
+| `reminder_type` | Ja | Art der Pflege, siehe [Erinnerungsarten](#erinnerungsarten) |
+| `notes` | Nein | Freitext-Notiz |
+| `volume_liters` | Nein | Gegossene Menge in Litern, größer als 0. Ohne Angabe protokolliert das Backend 1 Liter |
+| `measured_ec` | Nein | Gemessener EC-Wert (mS/cm) |
+| `measured_ph` | Nein | Gemessener pH-Wert, 0 bis 14 |
+| `entry_id` | Nein | ID des Konfigurationseintrags. Nicht nötig, die Pflanze legt die Instanz fest |
+
+*Gib entweder `device_id` oder `entity_id` an.
+
+`volume_liters`, `measured_ec` und `measured_ph` gelten nur für `watering` und `fertilizing`. Bei jeder anderen Art bricht der Service mit einer Fehlermeldung ab.
+
+Jeder Aufruf erfasst die Pflege erneut. Ist eine Pflege-Aufgabe dieser Art fällig, schließt der Aufruf sie ab. Eine noch nicht fällige Aufgabe bleibt offen. Bricht die Verbindung während des Aufrufs ab, sieh erst in Kamerplanter nach, bevor du ihn wiederholst. Die Pflege kann schon erfasst sein.
+
+!!! note "Die Benachrichtigung auf deinem Handy"
+    Die Bestätigung über die Pflanze schließt die Erinnerung der Pflanze in Kamerplanter. Die tägliche Benachrichtigung, die Kamerplanter an Home Assistant geschickt hat, ist ein eigener Eintrag und bleibt offen. Verwirf sie, statt dieselbe Pflege noch einmal zu bestätigen.
+
+### Erinnerungsarten
+
+`watering`, `fertilizing`, `repotting`, `pest_check`, `location_check`, `humidity_check`, `deadheading`, `tuber_dig`, `storage_check`, `spring_uncover`, `winter_protection`, `dormancy_health_check`, `quarter_climate_check`
+
+---
+
+## `kamerplanter.snooze_care`
+
+Verschiebt eine Pflege-Erinnerung einer Pflanze.
+
+```yaml
+service: kamerplanter.snooze_care
+data:
+  entity_id: sensor.northern_lights_phase  # Beispiel-ID, beliebige Entity der Pflanze
+  reminder_type: fertilizing
+  snooze_days: 2
+```
+
+| Parameter | Pflicht | Beschreibung |
+|-----------|---------|-------------|
+| `device_id` | Ja* | Gerät der Pflanze |
+| `entity_id` | Ja* | Eine beliebige Entity der Pflanze |
+| `reminder_type` | Ja | Art der Pflege, siehe [Erinnerungsarten](#erinnerungsarten) |
+| `snooze_days` | Nein | 1 bis 7 Tage. Standard: 1 |
+| `entry_id` | Nein | ID des Konfigurationseintrags. Nicht nötig, die Pflanze legt die Instanz fest |
+
+*Gib entweder `device_id` oder `entity_id` an.
+
+!!! warning "Backends bis v0.6.1 verschieben die Aufgabe nicht"
+    Sie speichern die Verschiebung, aber die offene Pflege-Aufgabe behält ihr Datum. Home Assistant zeigt sie dann weiter als fällig an.
+
+!!! note "Nötige Rolle"
+    Um Pflege zu bestätigen oder zu verschieben, braucht das Konto des API-Schlüssels in Kamerplanter mindestens die Rolle Grower.
 
 ---
 
