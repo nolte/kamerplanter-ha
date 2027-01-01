@@ -387,3 +387,152 @@ def test_dominant_phase_of_the_second_species() -> None:
         attrs = _run_attrs({**run, "_timeline": timeline})
         assert attrs["days_in_phase"] == 10
         assert attrs["vegetative"]["status"] == "current"
+
+
+# --- runs with several species ---------------------------------------------------
+
+
+def _species(current: str | None, started: int) -> dict[str, Any]:
+    """A species' timeline of three phases of 21 days, planted ``started`` days ago."""
+    names = ["germination", "vegetative", "flowering"]
+    at = names.index(current) if current else len(names)
+    phases = []
+    for i, name in enumerate(names):
+        status = "completed" if i < at else "current" if i == at else "projected"
+        reached = {"actual_entered_at": _days_ago(started - 21 * i)}
+        if status == "completed":
+            reached["actual_duration_days"] = 21
+        phases.append(_row(name, name, status, **(reached if i <= at else {})))
+    return {"phases": phases}
+
+
+def _species_run(dominant: str | None, *timeline: dict[str, Any]) -> dict[str, Any]:
+    summary = {"dominant_phase": dominant} if dominant else None
+    return {
+        "key": "r1",
+        "status": "active",
+        "phase_summary": summary,
+        "_timeline": list(timeline),
+    }
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("dominant", [True, False])
+@pytest.mark.parametrize(
+    ("phase", "started", "next_phase", "overall", "harvest"),
+    [
+        # 10 of 21 days into the phase each time.
+        ("flowering", 52, None, 52, 11),
+        ("vegetative", 31, "flowering", 31, 11 + 21),
+    ],
+)
+def test_progress_stays_within_the_species_of_the_current_phase(
+    phase: str,
+    started: int,
+    next_phase: str | None,
+    overall: int,
+    harvest: int,
+    dominant: bool,
+    first: bool,
+) -> None:
+    """Neither successor, harvest nor start come from the other species."""
+    current = _species(phase, started)
+    # The other one is only current where the dominant phase decides.
+    other = _species("germination" if dominant else None, 5 if dominant else 200)
+    timeline = [current, other] if first else [other, current]
+    run = _species_run(phase if dominant else None, *timeline)
+    coord = _coord([run])
+
+    for sensor in (
+        RunPhaseTimelineSensor(coord, _entry(), "r1", MagicMock()),
+        _location_state(LocationRunPhaseTimelineSensor, run),
+    ):
+        attrs = sensor.extra_state_attributes
+        assert sensor.native_value == phase
+        assert attrs.get("next_plan_phase") == next_phase
+        assert ("weeks_until_next_phase" in attrs) == (next_phase is not None)
+        assert attrs["overall_days"] == overall
+        assert attrs["overall_week"] == overall // 7 + 1
+        assert attrs["days_to_harvest"] == harvest
+        # Phases both species have show the one in the current phase.
+        for row in current["phases"]:
+            assert attrs[row["phase_name"]]["status"] == row["status"]
+
+    next_sensor = RunNextPhaseSensor(coord, _entry(), "r1", MagicMock())
+    assert next_sensor.native_value == next_phase
+    assert _location_state(LocationRunNextPhaseSensor, run).native_value == next_phase
+
+
+def test_phases_only_another_species_has_stay_listed() -> None:
+    other = {"phases": [_row("fruiting", "Fruchtbildung", "projected")]}
+    attrs = _run_attrs(_species_run("flowering", _species("flowering", 52), other))
+
+    assert attrs["fruiting"]["status"] == "projected"
+    assert "next_plan_phase" not in attrs
+
+
+def test_last_completed_phase_comes_from_one_species() -> None:
+    """Between two phases the last completed one counts, in its own species."""
+    done = _species("vegetative", 31)
+    done["phases"][1] |= {"status": "projected", "actual_entered_at": None}
+    untouched = {"phases": [_row("germination", "germination", "projected")]}
+    for timeline in ([done, untouched], [untouched, done]):
+        attrs = _run_attrs(_species_run(None, *timeline))
+
+        assert attrs["current_phase_name"] == "germination"
+        assert attrs["next_plan_phase"] == "vegetative"
+        assert attrs["days_to_harvest"] == 42
+        assert attrs["overall_days"] == 31
+
+
+def test_run_without_a_timeline_has_no_phases() -> None:
+    assert _run_attrs(_species_run(None)) == {}
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_dominant_phase_no_species_is_in_now_stays_within_one(first: bool) -> None:
+    """The species whose plant was in the phase counts, with its own rows only."""
+    ahead = _species("flowering", 52)
+    behind = _species("germination", 5)
+    timeline = [ahead, behind] if first else [behind, ahead]
+    attrs = _run_attrs(_species_run("vegetative", *timeline))
+
+    assert attrs["vegetative"]["status"] == "current"
+    assert attrs["germination"]["status"] == "completed"
+    assert attrs["next_plan_phase"] == "flowering"
+    assert attrs["days_in_phase"] == 31
+    assert attrs["overall_days"] == 52
+    assert attrs["days_to_harvest"] == 21
+
+
+def test_last_completed_phase_of_the_last_species_counts() -> None:
+    earlier, later = _species("vegetative", 31), _species("flowering", 52)
+    for species, at in ((earlier, 1), (later, 2)):
+        species["phases"][at] |= {"status": "projected", "actual_entered_at": None}
+    attrs = _run_attrs(_species_run(None, earlier, later))
+
+    assert attrs["current_phase_name"] == "vegetative"
+    assert attrs["next_plan_phase"] == "flowering"
+    assert attrs["overall_days"] == 52
+
+
+def test_current_row_wins_over_a_repeated_phase() -> None:
+    species = _species("germination", 5)
+    species["phases"].insert(2, _row("vegetative", "vegetative", "projected"))
+    attrs = _run_attrs(_species_run("vegetative", species))
+
+    assert attrs["vegetative"]["status"] == "current"
+
+
+def test_steps_follow_the_order_of_the_current_species() -> None:
+    other = {
+        "phases": [
+            _row("germination", "germination", "projected"),
+            _row("flowering", "flowering", "projected"),
+            _row("fruiting", "fruiting", "projected"),
+        ]
+    }
+    attrs = _run_attrs(_species_run(None, other, _species("vegetative", 31)))
+
+    steps = [name for name, value in attrs.items() if isinstance(value, dict)]
+    assert steps == ["germination", "vegetative", "flowering", "fruiting"]

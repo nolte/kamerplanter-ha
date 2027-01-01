@@ -1407,9 +1407,8 @@ def _channel_state(run: dict[str, Any], dosages: dict[str, float]) -> int | None
     return None if run.get("_phase_entry_unread") else len(dosages)
 
 
-def _run_phases(run: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None]:
-    """Return a run's phases for display and the index of the current one."""
-    rows, current = run_timeline_rows(run)
+def _display_phases(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return timeline rows as phases for display."""
     phases: list[dict[str, Any]] = []
     for p in rows:
         started = p.get("actual_entered_at")
@@ -1436,7 +1435,13 @@ def _run_phases(run: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None]:
                 "days": days,
             }
         )
-    return phases, current
+    return phases
+
+
+def _run_phases(run: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None]:
+    """Return the phases of a run's current species and the index of the current one."""
+    rows, current = run_timeline_rows(run)
+    return _display_phases(rows), current
 
 
 def _run_phase(run: dict[str, Any]) -> str | None:
@@ -1468,8 +1473,20 @@ def _run_phase_counts(run: dict[str, Any]) -> dict[str, Any]:
 def _run_timeline_attributes(run: dict[str, Any]) -> dict[str, Any]:
     """Return the attributes of a run's timeline: phases, progress and counts."""
     phases, current = _run_phases(run)
-    # Two species may share a phase name; the current phase keeps its own row.
-    shown = [*phases, phases[current]] if current is not None else phases
+    every_species = _display_phases(
+        [
+            row
+            for species in run.get("_timeline") or []
+            for row in species.get("phases") or []
+        ]
+    )
+    # The card draws the steps in this order: the species in the current phase,
+    # then what only other species have.
+    names = {p["phase"] for p in phases}
+    shown = [*phases, *(p for p in every_species if p["phase"] not in names)]
+    if current is not None:
+        # A species may list a phase twice; the current one keeps its own row.
+        shown.append(phases[current])
     attrs: dict[str, Any] = {
         p["phase"]: {
             "status": p["status"],

@@ -117,7 +117,7 @@ The integration creates entities for you. You get one set per selected plant, lo
     - `dominant_phase_count` (plants in the phase shown)
 
 !!! info "When plants are in different phases"
-    The state is the phase most plants of the run are in. Progress and next phase refer to that phase. If its start is not known, the progress is missing. A planned run has no plant counts yet. The same applies to the run shown at a location.
+    The state is the phase most plants of the run are in. Progress and next phase refer to that phase. If its start is not known, the progress is missing. If the run contains several species, next phase, overall week, and days to harvest follow the species that is in this phase. A planned run has no plant counts yet. The same applies to the run shown at a location.
 
 !!! info "Phases are slugs"
     For runs and locations too, the state and the attribute names of the phase progression are phase slugs (`vegetative`), not display names. Home Assistant translates them in the UI.
