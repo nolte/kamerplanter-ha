@@ -70,9 +70,27 @@ SERVICE_CLEAR_CACHE: Final = "clear_cache"
 SERVICE_FILL_TANK: Final = "fill_tank"
 SERVICE_WATER_CHANNEL: Final = "water_channel"
 SERVICE_CONFIRM_CARE: Final = "confirm_care"
+SERVICE_SNOOZE_CARE: Final = "snooze_care"
 SERVICE_START_TASK: Final = "start_task"
 SERVICE_COMPLETE_TASK: Final = "complete_task"
 SERVICE_SKIP_TASK: Final = "skip_task"
+
+# ``ReminderType`` of the backend (src/backend/app/common/enums.py).
+CARE_REMINDER_TYPES: Final[tuple[str, ...]] = (
+    "watering",
+    "fertilizing",
+    "repotting",
+    "pest_check",
+    "location_check",
+    "humidity_check",
+    "deadheading",
+    "tuber_dig",
+    "storage_check",
+    "spring_uncover",
+    "winter_protection",
+    "dormancy_health_check",
+    "quarter_climate_check",
+)
 
 # Storage (HA-NFR-004)
 STORAGE_VERSION: Final = 1

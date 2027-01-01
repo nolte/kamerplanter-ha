@@ -124,22 +124,44 @@ class KamerplanterTenantAccessError(KamerplanterPermissionError):
 class KamerplanterValidationError(KamerplanterConnectionError):
     """The backend rejected the request content (HTTP 422).
 
-    Subclasses ``KamerplanterConnectionError`` for the same reason as
-    ``KamerplanterNotFoundError``.
+    ``details`` holds the structured reasons of the error body, each with a
+    machine-readable ``code``. Subclasses ``KamerplanterConnectionError`` for the
+    same reason as ``KamerplanterNotFoundError``.
     """
+
+    def __init__(
+        self, message: str = "", details: list[dict[str, Any]] | None = None
+    ) -> None:
+        super().__init__(message)
+        self.details: list[dict[str, Any]] = details or []
 
 
 class KamerplanterPhotoRequiredError(KamerplanterValidationError):
     """A task cannot be completed because it still lacks its required photo."""
 
 
-async def _error_message(resp: ClientResponse) -> str:
-    """Return the ``message`` of a backend error body, or an empty string."""
+class KamerplanterReminderNotDueError(KamerplanterValidationError):
+    """A notification announces a care task whose day has not come yet."""
+
+    def __init__(
+        self, message: str, details: list[dict[str, Any]], due_date: str
+    ) -> None:
+        super().__init__(message, details)
+        self.due_date = due_date
+
+
+async def _error_body(resp: ClientResponse) -> dict[str, Any]:
+    """Return the backend's error body, or an empty dict if it is not one."""
     try:
         body = await resp.json(content_type=None)
     except ValueError:
-        return ""
-    return str(body.get("message") or "") if isinstance(body, dict) else ""
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+async def _error_message(resp: ClientResponse) -> str:
+    """Return the ``message`` of a backend error body, or an empty string."""
+    return str((await _error_body(resp)).get("message") or "")
 
 
 @dataclass
@@ -214,9 +236,14 @@ class KamerplanterApi:
                 if resp.status == 404:
                     raise KamerplanterNotFoundError(f"Not found: {url}")
                 if resp.status == 422:
+                    body = await _error_body(resp)
+                    details = body.get("details")
                     raise KamerplanterValidationError(
                         f"HTTP 422 from Kamerplanter at {url}: "
-                        f"{await _error_message(resp)}"
+                        f"{body.get('message') or ''}",
+                        [item for item in details if isinstance(item, dict)]
+                        if isinstance(details, list)
+                        else None,
                     )
                 resp.raise_for_status()
                 # POST actions (task start/complete/skip, fills) may answer with
@@ -672,17 +699,56 @@ class KamerplanterApi:
         except KamerplanterApiError:
             return []
 
+    async def async_confirm_plant_care(
+        self, plant_key: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Record care of a plant, due or not, without a notification."""
+        return await self._request(
+            "POST",
+            f"{self.api_path}/v1/care-reminders/plants/{plant_key}/confirm",
+            json=payload,
+        )
+
+    async def async_snooze_plant_care(
+        self, plant_key: str, reminder_type: str, snooze_days: int
+    ) -> dict[str, Any]:
+        """Postpone a plant's care reminder by 1 to 7 days."""
+        return await self._request(
+            "POST",
+            f"{self.api_path}/v1/care-reminders/plants/{plant_key}/snooze",
+            json={"reminder_type": reminder_type, "snooze_days": snooze_days},
+        )
+
     # --- Notification endpoints (REQ-030) ---
 
     async def async_confirm_care_reminder(
-        self, notification_key: str, action: str = "confirmed"
+        self,
+        notification_key: str,
+        action: str = "confirmed",
+        task_key: str | None = None,
     ) -> dict[str, Any]:
-        """Confirm (``confirmed``) or merely dismiss (``skipped``) a care reminder."""
-        return await self._request(
-            "POST",
-            f"{self._tenant_prefix}/notifications/{notification_key}/act",
-            params={"action_id": _CARE_ACTION_IDS[action]},
-        )
+        """Confirm (``confirmed``) or merely dismiss (``skipped``) a care reminder.
+
+        ``task_key`` names the occurrence the notification announced. Backends
+        up to v0.6.1 ignore it. Raises ``KamerplanterReminderNotDueError`` when
+        the announced care task is not due yet.
+        """
+        params = {"action_id": _CARE_ACTION_IDS[action]}
+        if task_key:
+            params["task_key"] = task_key
+        try:
+            return await self._request(
+                "POST",
+                f"{self._tenant_prefix}/notifications/{notification_key}/act",
+                params=params,
+            )
+        except KamerplanterValidationError as err:
+            for detail in err.details:
+                if detail.get("code") == "reminder_not_due" and detail.get("due_date"):
+                    raise KamerplanterReminderNotDueError(
+                        str(err), err.details, str(detail["due_date"])
+                    ) from err
+            raise
 
     # --- IPM / Integrated Pest Management (REQ-010) ---
 

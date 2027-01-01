@@ -10,6 +10,8 @@ import pytest
 import voluptuous as vol
 import yaml
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.kamerplanter import (
@@ -21,14 +23,17 @@ from custom_components.kamerplanter.api import (
     KamerplanterPhotoRequiredError,
 )
 from custom_components.kamerplanter.const import (
+    CARE_REMINDER_TYPES,
     DOMAIN,
     SERVICE_COMPLETE_TASK,
     SERVICE_CONFIRM_CARE,
     SERVICE_FILL_TANK,
     SERVICE_SKIP_TASK,
+    SERVICE_SNOOZE_CARE,
     SERVICE_START_TASK,
     SERVICE_WATER_CHANNEL,
 )
+from custom_components.kamerplanter.entity import plant_device_info, run_device_info
 
 
 def _mock_api() -> MagicMock:
@@ -578,3 +583,313 @@ def test_offered_options_match_backend(service, field, backend_values) -> None:
         "selector"
     ]["select"]
     assert {option["value"] for option in select["options"]} == backend_values
+
+
+# --- confirm_care / snooze_care: by notification or by plant ---
+
+_CARE_ROUTE = "http://host:8000/api/v1/care-reminders/plants/p_1"
+
+# ``ReminderType`` in the backend's src/backend/app/common/enums.py.
+_BACKEND_REMINDER_TYPES = {
+    "watering",
+    "fertilizing",
+    "repotting",
+    "pest_check",
+    "location_check",
+    "humidity_check",
+    "deadheading",
+    "tuber_dig",
+    "storage_check",
+    "spring_uncover",
+    "winter_protection",
+    "dormancy_health_check",
+    "quarter_climate_check",
+}
+
+
+def _register_devices(hass) -> dict[str, dict[str, str]]:
+    """Register a plant and a run; return the service target for each way."""
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    devices = dr.async_get(hass)
+    plant = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        **_info(plant_device_info(entry, {"key": "p_1"})),
+    )
+    run = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, **_info(run_device_info(entry, {"key": "r1"}))
+    )
+    entity = er.async_get(hass).async_get_or_create(
+        "sensor", DOMAIN, "phase", config_entry=entry, device_id=plant.id
+    )
+    return {
+        "device": {"device_id": plant.id},
+        "entity": {"entity_id": entity.entity_id},
+        "run": {"device_id": run.id},
+    }
+
+
+def _info(info: dict[str, Any]) -> dict[str, Any]:
+    """Drop the link to the hub device, which these tests do not register."""
+    return {key: value for key, value in info.items() if key != "via_device"}
+
+
+@pytest.mark.parametrize(
+    ("task_key", "sent"),
+    [
+        ("t1", {"task_key": "t1"}),
+        # A template turns a numeric key into a number.
+        (4711, {"task_key": "4711"}),
+        # The backend up to v0.6.1 sends no task key with its notifications.
+        ("", {}),
+        (None, {}),
+    ],
+)
+async def test_confirm_care_passes_the_task_key(hass, task_key, sent) -> None:
+    """The announced occurrence reaches the backend if it is known."""
+    request = await _setup_http(hass)
+
+    await _call(
+        hass, SERVICE_CONFIRM_CARE, {"notification_key": "n1", "task_key": task_key}
+    )
+
+    assert _posts(request) == [
+        (f"{_PREFIX}/notifications/n1/act", {"action_id": "confirm", **sent}, None)
+    ]
+
+
+async def test_confirm_care_not_due_names_the_date(hass) -> None:
+    """A reminder that is not due yet is explained, not reported as a failure."""
+    await _setup_http(
+        hass,
+        status=422,
+        body={
+            "message": "any text",
+            "details": [
+                {"field": "x", "code": "other"},
+                {"code": "reminder_not_due", "due_date": "2027-01-09"},
+            ],
+        },
+    )
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _call(hass, SERVICE_CONFIRM_CARE, {"notification_key": "n1"})
+
+    assert err.value.translation_key == "confirm_care_not_due"
+    assert err.value.translation_placeholders == {"due_date": "2027-01-09"}
+
+
+@pytest.mark.parametrize("target", ["device", "entity"])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"reminder_type": "pest_check"},
+        {"reminder_type": "repotting", "notes": "new pot"},
+        {
+            "reminder_type": "watering",
+            "notes": "dry",
+            "volume_liters": 0.5,
+            # 0 is a measured value like any other.
+            "measured_ec": 0,
+            "measured_ph": 6.1,
+        },
+    ],
+)
+async def test_confirm_care_by_plant(hass, target, fields) -> None:
+    """Exactly the given fields are recorded for the targeted plant."""
+    request = await _setup_http(hass)
+    targets = _register_devices(hass)
+
+    await _call(
+        hass,
+        SERVICE_CONFIRM_CARE,
+        # Empty template results count as not given.
+        {"notification_key": "", "task_key": None, **targets[target], **fields},
+    )
+
+    assert _posts(request) == [(f"{_CARE_ROUTE}/confirm", None, fields)]
+    assert request.call_args.kwargs["headers"]["X-Active-Tenant"] == "garden"
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    for coordinator in entry.runtime_data.coordinators.values():
+        coordinator.async_request_refresh.assert_awaited_once()
+
+
+@pytest.mark.parametrize("target", ["device", "entity"])
+@pytest.mark.parametrize(("data", "days"), [({}, 1), ({"snooze_days": 7}, 7)])
+async def test_snooze_care(hass, target, data, days) -> None:
+    """The reminder is postponed by the given days, one by default."""
+    request = await _setup_http(hass)
+    targets = _register_devices(hass)
+
+    await _call(
+        hass,
+        SERVICE_SNOOZE_CARE,
+        {**targets[target], "reminder_type": "fertilizing", **data},
+    )
+
+    assert _posts(request) == [
+        (
+            f"{_CARE_ROUTE}/snooze",
+            None,
+            {"reminder_type": "fertilizing", "snooze_days": days},
+        )
+    ]
+
+
+_N = {"notification_key": "n1"}
+
+
+@pytest.mark.parametrize(
+    ("service", "target", "data", "key"),
+    [
+        (SERVICE_CONFIRM_CARE, None, {}, "confirm_care_target_required"),
+        (
+            SERVICE_CONFIRM_CARE,
+            None,
+            {"notification_key": ""},
+            "confirm_care_target_required",
+        ),
+        (SERVICE_CONFIRM_CARE, "device", _N, "confirm_care_target_conflict"),
+        (
+            SERVICE_CONFIRM_CARE,
+            None,
+            {**_N, "volume_liters": 1},
+            "confirm_care_needs_plant",
+        ),
+        (
+            SERVICE_CONFIRM_CARE,
+            "device",
+            {"reminder_type": "watering", "action": "skipped"},
+            "confirm_care_dismiss_needs_notification",
+        ),
+        (
+            SERVICE_CONFIRM_CARE,
+            "device",
+            {"reminder_type": "watering", "task_key": "t1"},
+            "confirm_care_unknown_plant_fields",
+        ),
+        # The name other services use for the EC value.
+        (
+            SERVICE_CONFIRM_CARE,
+            "device",
+            {"reminder_type": "watering", "measured_ec_ms": 1},
+            "confirm_care_unknown_plant_fields",
+        ),
+        (SERVICE_CONFIRM_CARE, "entity", {}, "confirm_care_reminder_type_required"),
+        (
+            SERVICE_CONFIRM_CARE,
+            "entity",
+            {"reminder_type": "repotting", "measured_ph": 6},
+            "confirm_care_measurements_not_recorded",
+        ),
+        (
+            SERVICE_CONFIRM_CARE,
+            "run",
+            {"reminder_type": "watering"},
+            "care_plant_not_found",
+        ),
+        (
+            SERVICE_CONFIRM_CARE,
+            None,
+            {"entity_id": "sensor.gone", "reminder_type": "watering"},
+            "care_plant_not_found",
+        ),
+        (
+            SERVICE_SNOOZE_CARE,
+            None,
+            {"reminder_type": "watering"},
+            "care_plant_required",
+        ),
+        (
+            SERVICE_SNOOZE_CARE,
+            "device",
+            {"entity_id": "sensor.x", "reminder_type": "watering"},
+            "care_plant_required",
+        ),
+    ],
+)
+async def test_care_input_errors(hass, service, target, data, key) -> None:
+    """Missing, contradicting and ineffective input fails before any request."""
+    request = await _setup_http(hass)
+    targets = _register_devices(hass)
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _call(hass, service, {**(targets[target] if target else {}), **data})
+
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == key
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        (SERVICE_CONFIRM_CARE, {"reminder_type": "singing"}),
+        (SERVICE_CONFIRM_CARE, {"reminder_type": "watering", "volume_liters": 0}),
+        (SERVICE_CONFIRM_CARE, {"reminder_type": "watering", "measured_ec": -1}),
+        (SERVICE_CONFIRM_CARE, {"reminder_type": "watering", "measured_ph": 15}),
+        (SERVICE_SNOOZE_CARE, {}),
+        (SERVICE_SNOOZE_CARE, {"reminder_type": "watering", "snooze_days": 0}),
+        (SERVICE_SNOOZE_CARE, {"reminder_type": "watering", "snooze_days": 8}),
+    ],
+)
+async def test_care_values_outside_the_contract(hass, service, data) -> None:
+    """Values the backend rejects never cause a request."""
+    request = await _setup_http(hass)
+    targets = _register_devices(hass)
+
+    with pytest.raises(vol.Invalid):
+        await _call(hass, service, {**targets["device"], **data})
+
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize("service", [SERVICE_CONFIRM_CARE, SERVICE_SNOOZE_CARE])
+@pytest.mark.parametrize(
+    ("status", "message", "key"),
+    [
+        (403, "Role grower required.", "confirm_care_forbidden"),
+        (403, "You do not have access to the requested tenant.", "plant_care_failed"),
+        (404, "Plant not found", "plant_care_failed"),
+        (422, "bad input", "plant_care_failed"),
+    ],
+)
+async def test_plant_care_backend_errors(hass, service, status, message, key) -> None:
+    """A missing role is named; anything else reports the plant and the reason."""
+    await _setup_http(hass, status=status, body={"message": message})
+    targets = _register_devices(hass)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(hass, service, {**targets["device"], "reminder_type": "watering"})
+
+    assert err.value.translation_key == key
+    if key == "plant_care_failed":
+        assert err.value.translation_placeholders["plant"] == "p_1"
+
+
+async def test_plant_selects_the_instance(hass) -> None:
+    """With several instances the plant's own one gets the request."""
+    request = await _setup_http(hass)
+    targets = _register_devices(hass)
+    MockConfigEntry(domain=DOMAIN, data={}).add_to_hass(hass)
+
+    await _call(
+        hass,
+        SERVICE_CONFIRM_CARE,
+        {**targets["device"], "reminder_type": "watering"},
+    )
+    assert len(_posts(request)) == 1
+
+    # A notification key does not tell the instance.
+    with pytest.raises(ServiceValidationError) as err:
+        await _call(hass, SERVICE_CONFIRM_CARE, _N)
+    assert err.value.translation_key == "instance_not_resolved"
+
+
+@pytest.mark.parametrize("service", [SERVICE_CONFIRM_CARE, SERVICE_SNOOZE_CARE])
+def test_reminder_types_match_backend(service) -> None:
+    """The UI offers and the schema accepts exactly the backend's types."""
+    field = yaml.safe_load(_SERVICES_YAML.read_text())[service]["fields"][
+        "reminder_type"
+    ]
+    offered = {option["value"] for option in field["selector"]["select"]["options"]}
+    assert offered == set(CARE_REMINDER_TYPES) == _BACKEND_REMINDER_TYPES

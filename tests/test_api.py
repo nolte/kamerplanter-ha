@@ -13,6 +13,7 @@ from custom_components.kamerplanter.api import (
     KamerplanterApi,
     KamerplanterConnectionError,
     KamerplanterPhotoRequiredError,
+    KamerplanterValidationError,
 )
 
 
@@ -287,7 +288,9 @@ async def test_request_respects_caller_overrides() -> None:
 async def test_request_sends_active_tenant_header() -> None:
     """The tenant slug travels as X-Active-Tenant so global plant routes resolve."""
     session = _make_session()
-    api = KamerplanterApi(base_url="http://host:8000", session=session, tenant_slug="t1")
+    api = KamerplanterApi(
+        base_url="http://host:8000", session=session, tenant_slug="t1"
+    )
 
     await api.async_get_plant_phase_history("p1")
 
@@ -383,7 +386,10 @@ async def test_open_tasks_read_every_page_before_filtering(status: str) -> None:
     tasks = await _task_api(session).async_get_open_tasks()
 
     assert [t["key"] for t in tasks] == ["real"]
-    assert [r for r in _reads(session) if r[0] == status] == [(status, 0), (status, 200)]
+    assert [r for r in _reads(session) if r[0] == status] == [
+        (status, 0),
+        (status, 200),
+    ]
     assert session.request.call_args.kwargs["params"]["limit"] == 200
 
 
@@ -470,3 +476,27 @@ async def test_complete_task_keeps_other_rejections(body: Any, text: str) -> Non
         await _task_api(_rejecting_session(body)).async_complete_task("t")
 
     assert not isinstance(err.value, KamerplanterPhotoRequiredError)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("details", "expected"),
+    [
+        ([{"code": "a", "field": "f"}, "junk"], [{"code": "a", "field": "f"}]),
+        # No due date: nothing to name, so it stays a general rejection.
+        ([{"code": "reminder_not_due"}], [{"code": "reminder_not_due"}]),
+        ("junk", []),
+        (None, []),
+    ],
+)
+async def test_rejection_exposes_structured_details(
+    details: Any, expected: list[dict[str, Any]]
+) -> None:
+    """Callers can read the error codes without parsing the message."""
+    session = _rejecting_session({"message": "m", "details": details})
+
+    with pytest.raises(KamerplanterValidationError) as err:
+        await _task_api(session).async_confirm_care_reminder("n")
+
+    assert type(err.value) is KamerplanterValidationError
+    assert err.value.details == expected

@@ -395,15 +395,69 @@
     },
     "confirm_care": {
       "name": "Pflege bestaetigen",
-      "description": "Eine Pflegeerinnerung als erledigt bestätigen oder nur ihre Benachrichtigung verwerfen. Zum Überspringen einer Aufgabe verwende skip_task.",
+      "description": "Eine Pflegeerinnerung als erledigt bestätigen oder nur ihre Benachrichtigung verwerfen. Gib entweder einen Benachrichtigungsschlüssel oder eine Pflanze mit Erinnerungsart an. Zum Überspringen einer Aufgabe verwende skip_task.",
       "fields": {
         "notification_key": {
           "name": "Benachrichtigungsschluessel",
-          "description": "Schluessel der Benachrichtigung."
+          "description": "Schlüssel der Benachrichtigung. Verwende ihn anstelle einer Pflanze."
+        },
+        "task_key": {
+          "name": "Aufgabenschlüssel",
+          "description": "Der Wert data.task_key aus dem Benachrichtigungs-Event. Damit wird genau die angekündigte Erinnerung bestätigt. Nur mit einem Benachrichtigungsschlüssel."
         },
         "action": {
           "name": "Aktion",
           "description": "„Bestätigt“ erledigt die Pflegeerinnerung. „Verworfen“ (Wert: skipped) verwirft nur die Benachrichtigung, die Pflegeaufgabe bleibt offen; zum Überspringen einer Aufgabe verwende skip_task."
+        },
+        "device_id": {
+          "name": "Pflanzen-Gerät",
+          "description": "Gerät der Pflanze. Verwende es anstelle eines Benachrichtigungsschlüssels."
+        },
+        "entity_id": {
+          "name": "Pflanzen-Entität",
+          "description": "Eine beliebige Entität der Pflanze, alternativ zum Gerät."
+        },
+        "reminder_type": {
+          "name": "Erinnerungsart",
+          "description": "Die Pflege, die du erledigt hast. Mit einer Pflanze erforderlich."
+        },
+        "volume_liters": {
+          "name": "Volumen (Liter)",
+          "description": "Gegossene Menge, nur beim Gießen und Düngen einer Pflanze. Ohne Angabe protokolliert Kamerplanter 1 Liter."
+        },
+        "measured_ec": {
+          "name": "Gemessener EC (mS/cm)",
+          "description": "EC-Wert der Lösung, nur beim Gießen und Düngen einer Pflanze."
+        },
+        "measured_ph": {
+          "name": "Gemessener pH",
+          "description": "pH-Wert der Lösung, nur beim Gießen und Düngen einer Pflanze."
+        },
+        "notes": {
+          "name": "Notizen",
+          "description": "Optionale Anmerkungen. Nur mit einer Pflanze."
+        }
+      }
+    },
+    "snooze_care": {
+      "name": "Pflege verschieben",
+      "description": "Eine Pflegeerinnerung einer Pflanze um 1 bis 7 Tage verschieben.",
+      "fields": {
+        "device_id": {
+          "name": "Pflanzen-Gerät",
+          "description": "Gerät der Pflanze. Gib entweder das Gerät oder eine Entität an."
+        },
+        "entity_id": {
+          "name": "Pflanzen-Entität",
+          "description": "Eine beliebige Entität der Pflanze, alternativ zum Gerät."
+        },
+        "reminder_type": {
+          "name": "Erinnerungsart",
+          "description": "Die Pflege, die du verschieben möchtest."
+        },
+        "snooze_days": {
+          "name": "Tage",
+          "description": "Anzahl der Tage, um die die Erinnerung verschoben wird."
         }
       }
     },
@@ -485,13 +539,46 @@
       "message": "Das Gießprotokoll für Pflanze {plant} konnte nicht angelegt werden: {error}"
     },
     "confirm_care_forbidden": {
-      "message": "Deine Kamerplanter-Rolle darf keine Pflegeerinnerungen bestätigen. Verwende einen API-Schlüssel eines Kontos mit Bearbeitungsrechten."
+      "message": "Deine Kamerplanter-Rolle darf keine Pflegeerinnerungen bestätigen oder verschieben. Verwende einen API-Schlüssel eines Kontos mit Bearbeitungsrechten."
     },
     "confirm_care_failed": {
       "message": "Die Pflege-Benachrichtigung {notification} konnte nicht verarbeitet werden: {error}"
     },
     "confirm_care_not_found": {
       "message": "Die Pflege-Benachrichtigung {notification} wurde nicht gefunden. Das Backend findet nur Benachrichtigungen, die an das Konto des API-Schlüssels gerichtet sind."
+    },
+    "confirm_care_not_due": {
+      "message": "Diese Pflegeerinnerung ist erst am {due_date} fällig. Hast du die Pflege schon vorher erledigt, bestätige sie über die Pflanze: Gib statt des Benachrichtigungsschlüssels die Pflanze (Gerät oder Entität) und die Erinnerungsart an."
+    },
+    "confirm_care_target_required": {
+      "message": "Gib an, was bestätigt werden soll: entweder einen Benachrichtigungsschlüssel oder eine Pflanze (Gerät oder Entität) mit Erinnerungsart."
+    },
+    "confirm_care_target_conflict": {
+      "message": "Gib entweder einen Benachrichtigungsschlüssel oder eine Pflanze an, nicht beides."
+    },
+    "confirm_care_needs_plant": {
+      "message": "Diese Felder sind mit einem Benachrichtigungsschlüssel nicht möglich: {fields}. Gib statt des Benachrichtigungsschlüssels die Pflanze (Gerät oder Entität) an."
+    },
+    "confirm_care_dismiss_needs_notification": {
+      "message": "Verwerfen lässt sich nur eine Benachrichtigung. Gib ihren Benachrichtigungsschlüssel an oder verschiebe die Pflege einer Pflanze mit snooze_care."
+    },
+    "confirm_care_unknown_plant_fields": {
+      "message": "Diese Felder sind beim Bestätigen über die Pflanze nicht möglich: {fields}."
+    },
+    "confirm_care_reminder_type_required": {
+      "message": "Gib die Erinnerungsart an, um die Pflege einer Pflanze zu bestätigen."
+    },
+    "confirm_care_measurements_not_recorded": {
+      "message": "Kamerplanter speichert diese Felder für {reminder_type} nicht: {fields}. Sie gelten nur beim Gießen und Düngen."
+    },
+    "care_plant_required": {
+      "message": "Gib genau eine Pflanze an: entweder ihr Gerät oder eine ihrer Entitäten."
+    },
+    "care_plant_not_found": {
+      "message": "{target} gehört zu keiner Kamerplanter-Pflanze. Wähle das Gerät einer Pflanze oder eine ihrer Entitäten."
+    },
+    "plant_care_failed": {
+      "message": "Kamerplanter hat die Pflege-Anfrage für Pflanze {plant} nicht angenommen: {error}"
     }
   },
   "selector": {
@@ -499,6 +586,23 @@
       "options": {
         "confirmed": "Bestätigt",
         "skipped": "Verworfen"
+      }
+    },
+    "care_reminder_type": {
+      "options": {
+        "watering": "Gießen",
+        "fertilizing": "Düngen",
+        "repotting": "Umtopfen",
+        "pest_check": "Schädlingskontrolle",
+        "location_check": "Standort-Check",
+        "humidity_check": "Luftfeuchte-Check",
+        "deadheading": "Verblühtes entfernen",
+        "tuber_dig": "Knollen ausgraben",
+        "storage_check": "Lagerkontrolle",
+        "spring_uncover": "Winterschutz abnehmen",
+        "winter_protection": "Winterschutz anbringen",
+        "dormancy_health_check": "Winterruhe-Kontrolle",
+        "quarter_climate_check": "Winterquartier-Klima prüfen"
       }
     },
     "application_method": {

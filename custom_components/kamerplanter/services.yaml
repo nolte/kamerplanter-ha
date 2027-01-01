@@ -118,14 +118,23 @@ confirm_care:
   name: Confirm Care
   description: >-
     Confirm a care reminder as completed, or only dismiss its notification.
-    Called from actionable notifications of the Companion App. To skip a task,
-    use skip_task.
+    Provide either a notification key or a plant with a reminder type. To skip
+    a task, use skip_task.
   fields:
     notification_key:
       name: Notification Key
-      description: Key of the notification to confirm or dismiss.
-      required: true
+      description: Key of the notification to confirm or dismiss. Use it instead of a plant.
+      required: false
       example: "notif_20260321_abc123"
+      selector:
+        text:
+    task_key:
+      name: Task Key
+      description: >-
+        The data.task_key of the notification event. With it exactly the
+        announced reminder is confirmed. Only with a notification key.
+      required: false
+      example: "task_20260321_abc123"
       selector:
         text:
     action:
@@ -143,6 +152,164 @@ confirm_care:
               value: "confirmed"
             - label: "Dismissed"
               value: "skipped"
+    device_id:
+      name: Plant Device
+      description: Device of the plant. Use it instead of a notification key.
+      required: false
+      selector:
+        device:
+          filter:
+            - integration: kamerplanter
+              model_id: plant_instance
+    entity_id:
+      name: Plant Entity
+      description: Any entity of the plant, as an alternative to its device.
+      required: false
+      example: "sensor.northern_lights_phase"
+      selector:
+        entity:
+          integration: kamerplanter
+    reminder_type:
+      name: Reminder Type
+      description: The kind of care you did. Needed with a plant.
+      required: false
+      example: "watering"
+      selector:
+        select:
+          translation_key: care_reminder_type
+          options:
+            - label: "Watering"
+              value: "watering"
+            - label: "Fertilizing"
+              value: "fertilizing"
+            - label: "Repotting"
+              value: "repotting"
+            - label: "Pest check"
+              value: "pest_check"
+            - label: "Location check"
+              value: "location_check"
+            - label: "Humidity check"
+              value: "humidity_check"
+            - label: "Deadheading"
+              value: "deadheading"
+            - label: "Lift tubers"
+              value: "tuber_dig"
+            - label: "Storage check"
+              value: "storage_check"
+            - label: "Remove winter protection"
+              value: "spring_uncover"
+            - label: "Apply winter protection"
+              value: "winter_protection"
+            - label: "Dormancy check"
+              value: "dormancy_health_check"
+            - label: "Winter-quarter climate check"
+              value: "quarter_climate_check"
+    volume_liters:
+      name: Volume (Liters)
+      description: >-
+        Watered volume, for watering and fertilizing of a plant only. Without it
+        Kamerplanter logs 1 liter.
+      required: false
+      selector:
+        number:
+          min: 0.01
+          max: 1000
+          step: 0.01
+          unit_of_measurement: "L"
+    measured_ec:
+      name: Measured EC (mS/cm)
+      description: EC value of the solution, for watering and fertilizing of a plant only.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 0.01
+          unit_of_measurement: "mS/cm"
+    measured_ph:
+      name: Measured pH
+      description: pH value of the solution, for watering and fertilizing of a plant only.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 14
+          step: 0.1
+    notes:
+      name: Notes
+      description: Optional remarks. Only with a plant.
+      required: false
+      selector:
+        text:
+          multiline: true
+
+snooze_care:
+  name: Snooze Care
+  description: Postpone a care reminder of a plant by 1 to 7 days.
+  fields:
+    device_id:
+      name: Plant Device
+      description: Device of the plant. Provide either the device or an entity.
+      required: false
+      selector:
+        device:
+          filter:
+            - integration: kamerplanter
+              model_id: plant_instance
+    entity_id:
+      name: Plant Entity
+      description: Any entity of the plant, as an alternative to its device.
+      required: false
+      example: "sensor.northern_lights_phase"
+      selector:
+        entity:
+          integration: kamerplanter
+    reminder_type:
+      name: Reminder Type
+      description: The kind of care to postpone.
+      required: true
+      example: "watering"
+      selector:
+        select:
+          translation_key: care_reminder_type
+          options:
+            - label: "Watering"
+              value: "watering"
+            - label: "Fertilizing"
+              value: "fertilizing"
+            - label: "Repotting"
+              value: "repotting"
+            - label: "Pest check"
+              value: "pest_check"
+            - label: "Location check"
+              value: "location_check"
+            - label: "Humidity check"
+              value: "humidity_check"
+            - label: "Deadheading"
+              value: "deadheading"
+            - label: "Lift tubers"
+              value: "tuber_dig"
+            - label: "Storage check"
+              value: "storage_check"
+            - label: "Remove winter protection"
+              value: "spring_uncover"
+            - label: "Apply winter protection"
+              value: "winter_protection"
+            - label: "Dormancy check"
+              value: "dormancy_health_check"
+            - label: "Winter-quarter climate check"
+              value: "quarter_climate_check"
+    snooze_days:
+      name: Days
+      description: Number of days to postpone the reminder.
+      required: false
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 7
+          step: 1
+          unit_of_measurement: "d"
 
 start_task:
   name: Start Task
