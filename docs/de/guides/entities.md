@@ -117,7 +117,7 @@ Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewäh
     - `dominant_phase_count` (Pflanzen in der angezeigten Phase)
 
 !!! info "Wenn Pflanzen in verschiedenen Phasen sind"
-    Der Zustand ist die Phase, in der die meisten Pflanzen des Runs sind. Fortschritt und nächste Phase beziehen sich auf diese Phase. Ist ihr Beginn nicht bekannt, fehlt der Fortschritt. Enthält der Run mehrere Arten, richten sich nächste Phase, Gesamtwoche und Tage bis zur Ernte nach der Art, die in dieser Phase ist. Ein geplanter Run hat noch keine Pflanzenzahlen. Dasselbe gilt für den Run, den ein Standort anzeigt.
+    Der Zustand ist die Phase, in der die meisten Pflanzen des Runs sind. Fortschritt und nächste Phase beziehen sich auf diese Phase. Ist ihr Beginn nicht bekannt, fehlt der Fortschritt. Enthält der Run mehrere Arten, richten sich nächste Phase, Gesamtwoche und Tage bis zur Ernte nach der Art, die in dieser Phase ist. Sind es mehrere, zählt die mit den meisten Pflanzen. Ein geplanter Run hat noch keine Pflanzenzahlen. Dasselbe gilt für den Run, den ein Standort anzeigt.
 
 !!! info "Phasen sind Slugs"
     Auch bei Runs und Standorten sind der Zustand und die Attribut-Namen des Phasenverlaufs Phasen-Slugs (`vegetative`), keine Anzeigenamen. Home Assistant übersetzt sie in der Oberfläche.
