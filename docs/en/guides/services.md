@@ -100,6 +100,7 @@ data:
 | `notification_key` | Yes | Notification key |
 | `task_key` | No | The value `data.task_key` of the notification event. With it the backend confirms exactly the announced reminder. Backends up to v0.6.1 do not send the value and ignore it |
 | `action` | No | `confirmed` (default) confirms the care. `skipped` only dismisses the notification |
+| `entry_id` | No | Config entry ID. Only needed with multiple instances |
 
 !!! warning "Backends up to v0.6.1 send no key"
     Their `kamerplanter_notification` event has an empty `notification_key`. An automation then cannot confirm by notification. Confirm by plant instead.
@@ -136,12 +137,13 @@ data:
 | `volume_liters` | No | Watered volume in liters, above 0. Without it the backend logs 1 liter |
 | `measured_ec` | No | Measured EC value (mS/cm) |
 | `measured_ph` | No | Measured pH value, 0 to 14 |
+| `entry_id` | No | Config entry ID. Not needed, the plant determines the instance |
 
 *Provide either `device_id` or `entity_id`.
 
 `volume_liters`, `measured_ec`, and `measured_ph` only apply to `watering` and `fertilizing`. With any other type the service fails with an error message.
 
-Each call records the care again. If a care task of this type is due, the call completes it. A task that is not due yet stays open.
+Each call records the care again. If a care task of this type is due, the call completes it. A task that is not due yet stays open. If the connection fails during the call, check in Kamerplanter before you repeat it. The care may already be recorded.
 
 !!! note "The notification on your phone"
     Confirming by plant closes the plant's reminder in Kamerplanter. The daily notification that Kamerplanter sent to Home Assistant is a separate entry and stays open. Dismiss it instead of confirming the same care again.
@@ -170,6 +172,7 @@ data:
 | `entity_id` | Yes* | Any entity of the plant |
 | `reminder_type` | Yes | Kind of care, see [Reminder types](#reminder-types) |
 | `snooze_days` | No | 1 to 7 days. Default: 1 |
+| `entry_id` | No | Config entry ID. Not needed, the plant determines the instance |
 
 *Provide either `device_id` or `entity_id`.
 

@@ -436,6 +436,10 @@
         "notes": {
           "name": "Notizen",
           "description": "Optionale Anmerkungen. Nur mit einer Pflanze."
+        },
+        "entry_id": {
+          "name": "Konfigurationseintrags-ID",
+          "description": "Eine bestimmte Kamerplanter-Instanz wählen. Bei mehreren Instanzen für einen Benachrichtigungsschlüssel nötig."
         }
       }
     },
@@ -458,6 +462,10 @@
         "snooze_days": {
           "name": "Tage",
           "description": "Anzahl der Tage, um die die Erinnerung verschoben wird."
+        },
+        "entry_id": {
+          "name": "Konfigurationseintrags-ID",
+          "description": "Eine bestimmte Kamerplanter-Instanz wählen. Optional, weil die Pflanze sie schon festlegt."
         }
       }
     },
@@ -554,7 +562,7 @@
       "message": "Gib an, was bestätigt werden soll: entweder einen Benachrichtigungsschlüssel oder eine Pflanze (Gerät oder Entität) mit Erinnerungsart."
     },
     "confirm_care_target_conflict": {
-      "message": "Gib entweder einen Benachrichtigungsschlüssel oder eine Pflanze an, nicht beides."
+      "message": "Gib entweder einen Benachrichtigungsschlüssel oder eine Pflanze mit Erinnerungsart an, nicht beides."
     },
     "confirm_care_needs_plant": {
       "message": "Diese Felder sind mit einem Benachrichtigungsschlüssel nicht möglich: {fields}. Gib statt des Benachrichtigungsschlüssels die Pflanze (Gerät oder Entität) an."
@@ -579,6 +587,12 @@
     },
     "plant_care_failed": {
       "message": "Kamerplanter hat die Pflege-Anfrage für Pflanze {plant} nicht angenommen: {error}"
+    },
+    "care_outcome_unknown": {
+      "message": "Es ist unklar, ob die Pflege-Anfrage ausgeführt wurde: {error}. Prüfe das in Kamerplanter, bevor du sie wiederholst, sonst wird die Pflege womöglich doppelt erfasst."
+    },
+    "care_plant_other_instance": {
+      "message": "Die Pflanze gehört nicht zur Kamerplanter-Instanz mit der Konfigurationseintrags-ID {entry_id}. Entferne die ID oder wähle eine Pflanze dieser Instanz."
     }
   },
   "selector": {

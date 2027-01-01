@@ -290,7 +290,7 @@ def resolve_plant(hass: HomeAssistant, call_data: Mapping[str, Any]) -> tuple[st
     """
     device_id = call_data.get("device_id")
     entity_id = call_data.get("entity_id")
-    if bool(device_id) == bool(entity_id):
+    if bool(device_id) == bool(entity_id) or isinstance(device_id or entity_id, list):
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="care_plant_required"
         )
@@ -298,9 +298,11 @@ def resolve_plant(hass: HomeAssistant, call_data: Mapping[str, Any]) -> tuple[st
         entity = er.async_get(hass).async_get(str(entity_id))
         device_id = entity.device_id if entity else None
     device = dr.async_get(hass).async_get(str(device_id)) if device_id else None
-    for domain, identifier in device.identifiers if device else ():
-        if domain != DOMAIN:
+    for ident in device.identifiers if device else ():
+        # Other integrations may use identifiers of any length.
+        if ident[0] != DOMAIN:
             continue
+        identifier = ident[1]
         for entry in hass.config_entries.async_entries(DOMAIN):
             prefix = f"{entry.entry_id}_plant_"
             if identifier.startswith(prefix):

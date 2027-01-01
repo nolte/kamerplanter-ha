@@ -100,6 +100,7 @@ data:
 | `notification_key` | Ja | Key der Benachrichtigung |
 | `task_key` | Nein | Der Wert `data.task_key` aus dem Benachrichtigungs-Event. Damit bestätigt das Backend genau die angekündigte Erinnerung. Backends bis v0.6.1 senden den Wert nicht und ignorieren ihn |
 | `action` | Nein | `confirmed` (Standard) bestätigt die Pflege. `skipped` verwirft nur die Benachrichtigung |
+| `entry_id` | Nein | ID des Konfigurationseintrags. Nur bei mehreren Instanzen nötig |
 
 !!! warning "Backends bis v0.6.1 senden keinen Key"
     In ihrem Event `kamerplanter_notification` ist `notification_key` leer. Eine Automation kann dann nicht über die Benachrichtigung bestätigen. Bestätige stattdessen über die Pflanze.
@@ -136,12 +137,13 @@ data:
 | `volume_liters` | Nein | Gegossene Menge in Litern, größer als 0. Ohne Angabe protokolliert das Backend 1 Liter |
 | `measured_ec` | Nein | Gemessener EC-Wert (mS/cm) |
 | `measured_ph` | Nein | Gemessener pH-Wert, 0 bis 14 |
+| `entry_id` | Nein | ID des Konfigurationseintrags. Nicht nötig, die Pflanze legt die Instanz fest |
 
 *Gib entweder `device_id` oder `entity_id` an.
 
 `volume_liters`, `measured_ec` und `measured_ph` gelten nur für `watering` und `fertilizing`. Bei jeder anderen Art bricht der Service mit einer Fehlermeldung ab.
 
-Jeder Aufruf erfasst die Pflege erneut. Ist eine Pflege-Aufgabe dieser Art fällig, schließt der Aufruf sie ab. Eine noch nicht fällige Aufgabe bleibt offen.
+Jeder Aufruf erfasst die Pflege erneut. Ist eine Pflege-Aufgabe dieser Art fällig, schließt der Aufruf sie ab. Eine noch nicht fällige Aufgabe bleibt offen. Bricht die Verbindung während des Aufrufs ab, sieh erst in Kamerplanter nach, bevor du ihn wiederholst. Die Pflege kann schon erfasst sein.
 
 !!! note "Die Benachrichtigung auf deinem Handy"
     Die Bestätigung über die Pflanze schließt die Erinnerung der Pflanze in Kamerplanter. Die tägliche Benachrichtigung, die Kamerplanter an Home Assistant geschickt hat, ist ein eigener Eintrag und bleibt offen. Verwirf sie, statt dieselbe Pflege noch einmal zu bestätigen.
@@ -170,6 +172,7 @@ data:
 | `entity_id` | Ja* | Eine beliebige Entity der Pflanze |
 | `reminder_type` | Ja | Art der Pflege, siehe [Erinnerungsarten](#erinnerungsarten) |
 | `snooze_days` | Nein | 1 bis 7 Tage. Standard: 1 |
+| `entry_id` | Nein | ID des Konfigurationseintrags. Nicht nötig, die Pflanze legt die Instanz fest |
 
 *Gib entweder `device_id` oder `entity_id` an.
 

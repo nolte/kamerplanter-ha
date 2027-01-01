@@ -95,6 +95,10 @@ class KamerplanterConnectionError(KamerplanterApiError):
     """Connection error."""
 
 
+class KamerplanterNoResponseError(KamerplanterConnectionError):
+    """No answer arrived, so a write may or may not have been carried out."""
+
+
 class KamerplanterNotFoundError(KamerplanterConnectionError):
     """Requested resource does not exist (HTTP 404).
 
@@ -260,15 +264,19 @@ class KamerplanterApi:
         except KamerplanterApiError:
             raise
         except ClientResponseError as err:
-            raise KamerplanterConnectionError(
-                f"HTTP {err.status} from Kamerplanter at {url}"
-            ) from err
+            # A gateway without an answer knows as little as a timeout here.
+            error_class = (
+                KamerplanterNoResponseError
+                if err.status in (502, 504)
+                else KamerplanterConnectionError
+            )
+            raise error_class(f"HTTP {err.status} from Kamerplanter at {url}") from err
         except ClientError as err:
-            raise KamerplanterConnectionError(
+            raise KamerplanterNoResponseError(
                 f"Cannot connect to Kamerplanter at {self.base_url}"
             ) from err
         except TimeoutError as err:
-            raise KamerplanterConnectionError(
+            raise KamerplanterNoResponseError(
                 f"Request to Kamerplanter at {url} timed out"
             ) from err
 

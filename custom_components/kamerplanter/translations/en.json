@@ -436,6 +436,10 @@
         "notes": {
           "name": "Notes",
           "description": "Optional remarks. Only with a plant."
+        },
+        "entry_id": {
+          "name": "Config Entry ID",
+          "description": "Target a specific Kamerplanter instance. Needed for a notification key with multiple instances."
         }
       }
     },
@@ -458,6 +462,10 @@
         "snooze_days": {
           "name": "Days",
           "description": "Number of days to postpone the reminder."
+        },
+        "entry_id": {
+          "name": "Config Entry ID",
+          "description": "Target a specific Kamerplanter instance. Optional, because the plant already determines it."
         }
       }
     },
@@ -554,7 +562,7 @@
       "message": "Provide what to confirm: either a notification key, or a plant (device or entity) with a reminder type."
     },
     "confirm_care_target_conflict": {
-      "message": "Provide either a notification key or a plant, not both."
+      "message": "Provide either a notification key or a plant with a reminder type, not both."
     },
     "confirm_care_needs_plant": {
       "message": "These fields cannot be used with a notification key: {fields}. Provide the plant (device or entity) instead of the notification key."
@@ -579,6 +587,12 @@
     },
     "plant_care_failed": {
       "message": "Kamerplanter did not accept the care request for plant {plant}: {error}"
+    },
+    "care_outcome_unknown": {
+      "message": "The care request could not be confirmed as completed: {error}. Check in Kamerplanter before repeating it, otherwise the care may be recorded twice."
+    },
+    "care_plant_other_instance": {
+      "message": "The plant does not belong to the Kamerplanter instance with the config entry ID {entry_id}. Remove the ID or choose a plant of that instance."
     }
   },
   "selector": {

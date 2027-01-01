@@ -119,6 +119,8 @@ def test_service_errors_are_translated(name) -> None:
         "confirm_care_unknown_plant_fields": {"fields"},
         "confirm_care_reminder_type_required": set(),
         "confirm_care_measurements_not_recorded": {"fields", "reminder_type"},
+        "care_outcome_unknown": {"error"},
+        "care_plant_other_instance": {"entry_id"},
         "care_plant_required": set(),
         "care_plant_not_found": {"target"},
         "plant_care_failed": {"plant", "error"},

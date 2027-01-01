@@ -242,6 +242,13 @@ confirm_care:
       selector:
         text:
           multiline: true
+    entry_id:
+      name: Config Entry ID
+      description: Target a specific Kamerplanter instance. Needed for a notification key with multiple instances.
+      required: false
+      example: "abc123"
+      selector:
+        text:
 
 snooze_care:
   name: Snooze Care
@@ -310,6 +317,13 @@ snooze_care:
           max: 7
           step: 1
           unit_of_measurement: "d"
+    entry_id:
+      name: Config Entry ID
+      description: Target a specific Kamerplanter instance. Optional, because the plant already determines it.
+      required: false
+      example: "abc123"
+      selector:
+        text:
 
 start_task:
   name: Start Task

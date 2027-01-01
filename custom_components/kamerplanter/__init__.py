@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import voluptuous as vol
 from aiohttp import ClientSession
@@ -24,6 +24,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import (
     KamerplanterApi,
     KamerplanterApiError,
+    KamerplanterNoResponseError,
     KamerplanterNotFoundError,
     KamerplanterPermissionError,
     KamerplanterReminderNotDueError,
@@ -417,32 +418,51 @@ _FILL_TANK_SCHEMA = vol.Schema(
     },
     extra=vol.ALLOW_EXTRA,
 )
-# An empty template result counts as not given.
-_NOT_GIVEN = vol.In((None, ""))
+
+
+def _optional(validator: Any, default: Any = None) -> Callable[[Any], Any]:
+    """Validate a value; an empty template result counts as not given."""
+    schema = vol.Schema(validator)
+
+    def validate(value: Any) -> Any:
+        return default if value is None or value == "" else schema(value)
+
+    return validate
+
+
+def _single_target(value: Any) -> Any:
+    """Unwrap a one-element list, the form a YAML ``target:`` arrives in."""
+    if isinstance(value, list) and len(value) < 2:
+        value = value[0] if value else None
+    return value or None
+
+
 _CONFIRM_CARE_SCHEMA = vol.Schema(
     {
         vol.Optional("action", default="confirmed"): vol.In(("confirmed", "skipped")),
-        vol.Optional("reminder_type"): vol.Any(_NOT_GIVEN, vol.In(CARE_REMINDER_TYPES)),
-        vol.Optional("volume_liters"): vol.Any(
-            _NOT_GIVEN,
-            vol.All(vol.Coerce(float), vol.Range(min=0, min_included=False)),
+        vol.Optional("device_id"): _single_target,
+        vol.Optional("entity_id"): _single_target,
+        vol.Optional("reminder_type"): _optional(vol.In(CARE_REMINDER_TYPES)),
+        vol.Optional("volume_liters"): _optional(
+            vol.All(vol.Coerce(float), vol.Range(min=0, min_included=False))
         ),
-        vol.Optional("measured_ec"): vol.Any(
-            _NOT_GIVEN, vol.All(vol.Coerce(float), vol.Range(min=0))
+        vol.Optional("measured_ec"): _optional(
+            vol.All(vol.Coerce(float), vol.Range(min=0))
         ),
-        vol.Optional("measured_ph"): vol.Any(
-            _NOT_GIVEN, vol.All(vol.Coerce(float), vol.Range(min=0, max=14))
+        vol.Optional("measured_ph"): _optional(
+            vol.All(vol.Coerce(float), vol.Range(min=0, max=14))
         ),
     },
     extra=vol.ALLOW_EXTRA,
 )
 _SNOOZE_CARE_SCHEMA = vol.Schema(
     {
-        vol.Optional("device_id"): vol.Any(_NOT_GIVEN, cv.string),
-        vol.Optional("entity_id"): vol.Any(_NOT_GIVEN, cv.string),
+        vol.Optional("device_id"): _single_target,
+        vol.Optional("entity_id"): _single_target,
+        vol.Optional("entry_id"): _optional(cv.string),
         vol.Required("reminder_type"): vol.In(CARE_REMINDER_TYPES),
-        vol.Optional("snooze_days", default=1): vol.All(
-            vol.Coerce(int), vol.Range(min=1, max=7)
+        vol.Optional("snooze_days", default=1): _optional(
+            vol.All(vol.Coerce(int), vol.Range(min=1, max=7)), default=1
         ),
     }
 )
@@ -830,18 +850,22 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             for field, value in call.data.items()
             if value is not None and value != ""
         }
-        by_plant = any(field in given for field in _CARE_TARGET_FIELDS)
-        if by_plant == ("notification_key" in given):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="confirm_care_target_conflict"
-                if by_plant
-                else "confirm_care_target_required",
-            )
-        if by_plant:
+        has_target = any(field in given for field in _CARE_TARGET_FIELDS)
+        if "notification_key" in given:
+            # Next to a key, an entity alone merely selects the instance.
+            if has_target and "reminder_type" in given:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="confirm_care_target_conflict",
+                )
+            await _confirm_care_notification(call, given)
+        elif has_target:
             await _confirm_plant_care(given)
         else:
-            await _confirm_care_notification(call, given)
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="confirm_care_target_required",
+            )
 
     async def _confirm_care_notification(
         call: ServiceCall, given: dict[str, Any]
@@ -892,6 +916,8 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 translation_key="confirm_care_not_due",
                 translation_placeholders={"due_date": err.due_date},
             ) from err
+        except KamerplanterNoResponseError as err:
+            _raise_outcome_unknown(err)
         except Exception as err:
             # Confirming needs a role that may edit; dismissing does not.
             if action == "confirmed":
@@ -929,6 +955,14 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 translation_placeholders={"fields": ", ".join(fields), **placeholders},
             )
 
+    def _raise_outcome_unknown(err: KamerplanterNoResponseError) -> NoReturn:
+        """Warn before a retry: the backend may have recorded the care."""
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="care_outcome_unknown",
+            translation_placeholders={"error": str(err)},
+        ) from err
+
     def _raise_if_role_forbids(err: Exception) -> None:
         """Name a role that may not record care.
 
@@ -949,7 +983,7 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN,
                 translation_key="confirm_care_dismiss_needs_notification",
             )
-        known = {"action", *_CARE_TARGET_FIELDS, *_CARE_RECORD_FIELDS}
+        known = {"action", "entry_id", *_CARE_TARGET_FIELDS, *_CARE_RECORD_FIELDS}
         _reject_care_fields(
             "confirm_care_unknown_plant_fields",
             [field for field in given if field not in known],
@@ -987,6 +1021,12 @@ async def _async_register_services(hass: HomeAssistant) -> None:
     ) -> None:
         """Call a care route of the targeted plant and refresh all coordinators."""
         entry_id, plant_key = resolve_plant(hass, target)
+        if target.get("entry_id") and str(target["entry_id"]) != entry_id:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="care_plant_other_instance",
+                translation_placeholders={"entry_id": str(target["entry_id"])},
+            )
         runtime_data = _runtime_data_for(entry_id)
         if not runtime_data:
             raise ServiceValidationError(
@@ -995,6 +1035,8 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             )
         try:
             await getattr(runtime_data.api, api_method)(plant_key, *args)
+        except KamerplanterNoResponseError as err:
+            _raise_outcome_unknown(err)
         except KamerplanterApiError as err:
             _raise_if_role_forbids(err)
             raise HomeAssistantError(
