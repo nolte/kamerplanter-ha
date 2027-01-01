@@ -77,6 +77,9 @@ _MISSING_ROUTE_RETRY = timedelta(days=1)
 # hanging one is given up and the update goes on without it.
 _OPTIONAL_READ_TIMEOUT = 10
 
+# Tank alerts whose value is an age in days, which grows with every read.
+_AGEING_ALERTS = frozenset({"solution_age", "biofilm_risk"})
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -838,9 +841,8 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
         ``None`` means the read failed. Without the backend route the field is
         missing, so that no entity is created for it.
 
-        Only values that are shown are kept, as coarse as they are shown: an
-        alert may carry the age of the solution, which grows with every read, and
-        any difference to the previous data makes all entities update.
+        Only what is shown is kept, and ages are rounded: any difference to the
+        previous data makes all entities update.
         """
         tanks = [tank for tank in tanks if tank.get("key")]
         if not tanks:
@@ -856,13 +858,10 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
             )
             if self._route_missing("tank alerts"):
                 return
-            tank["_alerts"] = alerts and [
-                {
-                    name: round(value, 1) if isinstance(value, float) else value
-                    for name, value in alert.items()
-                }
-                for alert in alerts
-            ]
+            for alert in alerts or []:
+                if alert.get("type") in _AGEING_ALERTS and alert.get("value"):
+                    alert["value"] = round(alert["value"], 1)
+            tank["_alerts"] = alerts
 
         async def read_maintenance() -> None:
             due = await self._async_read_optional(

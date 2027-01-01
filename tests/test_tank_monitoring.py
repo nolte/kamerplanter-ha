@@ -248,6 +248,16 @@ async def test_unpublished_tanks_cost_no_request(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_measured_values_keep_their_precision(hass: HomeAssistant) -> None:
+    """Rounded like an age, pH 5.47 would sit on its own limit."""
+    alert = _alert("medium", value=5.47, limit=5.5)
+    entry = await _setup(hass, _backend(**{"tanks/t1/alerts": (200, [alert])}))
+
+    [shown] = _state(hass, entry, "t1_problem").attributes["alerts"]
+    assert shown["value"] == 5.47
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_growing_values_are_no_change(hass: HomeAssistant) -> None:
     """The age of the solution and the days until a date move with every read."""
     reads = 0
