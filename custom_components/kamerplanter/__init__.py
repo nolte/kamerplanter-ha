@@ -667,6 +667,12 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 run = loc.get("_primary_run")
                 if not run:
                     break
+                if run.get("_phase_entry_unread"):
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="fill_tank_dosages_unread",
+                        translation_placeholders={"tank": tank_key},
+                    )
                 current_entries = run.get(
                     "_current_phase_entries", run.get("_phase_entries", [])
                 )

@@ -696,7 +696,7 @@ Erstellt ein Tank-Fill-Event mit automatischer Dosierungsaufloesung aus dem Naeh
 | `measured_ph` | `float` | Nein | Gemessener pH-Wert nach Mischen |
 | `notes` | `str` | Nein | Optionale Bemerkungen |
 
-**Dosierungsaufloesung:** Sucht im Location-Coordinator den Primary Run, matched Delivery Channels zum Tank (via Name/Volumen im Label) und uebernimmt die Dosierungen.
+**Dosierungsaufloesung:** Sucht im Location-Coordinator den Primary Run, matched Delivery Channels zum Tank (via Name/Volumen im Label) und uebernimmt die Dosierungen. Konnte der Plan-Eintrag nicht gelesen werden, bricht der Service mit `fill_tank_dosages_unread` ab, statt eine leere Duengerliste zu speichern.
 
 ### Backend-Endpoints: Active Channels
 

@@ -153,21 +153,30 @@ async def _enrich_plant(self, plant: dict[str, Any]) -> None:
     # ein gesendeter Wert die Ableitung (Phasenueberlauf, Zyklus, calendar_year)
     # uebersteuert. _async_server_dosages liefert None nur, wenn das Backend dafuer
     # zu alt ist (<= 0.6.1: 422 ohne current_week, am Run fehlt die Route, oder
-    # Antwort ohne plan_week). "Kein Eintrag" und Fehler liefern {} und sind KEIN
-    # Grund fuer die lokale Rechnung.
+    # Antwort ohne plan_week); nach einem Tag wird erneut gefragt. "Kein Eintrag"
+    # liefert {}. Ein Lesefehler ist KEIN Grund fuer die lokale Rechnung: Woche und
+    # Eintrag des vorigen Polls bleiben stehen.
     plan = plant.get("_nutrient_plan")
     if plan:
         week = None
-        dosages = await self._async_server_dosages(
-            key, lambda: self.api.async_get_plant_current_dosages(key)
-        )
-        if dosages is None:
-            # Lokal: week_start des Phase-Eintrags + Wochen in der Phase, auch bei
-            # saisonalen Plaenen (keine ISO-Woche).
-            week, dosages = await self._async_local_dosages(plant, plan)
-        elif dosages:
-            plant["_current_week"] = dosages["plan_week"]
-        plant["_current_dosages"] = dosages or None
+        plant["_current_dosages"] = None
+        try:
+            dosages = await self._async_server_dosages(
+                key, lambda: self.api.async_get_plant_current_dosages(key)
+            )
+            if dosages is None:
+                # Lokal: week_start des Phase-Eintrags + Wochen in der Phase, auch
+                # bei saisonalen Plaenen (keine ISO-Woche).
+                week = _apply_local_plant_week(plant, plan)
+                dosages = await self._async_read_dosages(
+                    key, lambda: self.api.async_get_plant_current_dosages(key, week)
+                )
+            elif dosages:
+                plant["_current_week"] = dosages["plan_week"]
+            if dosages and "message" not in dosages:
+                plant["_current_dosages"] = dosages
+        except KamerplanterApiError:
+            self._keep_previous(plant, "_current_dosages", "_current_week")
         try:
             plant["_active_channels"] = await self.api.async_get_plant_active_channels(key, week)
         except Exception:

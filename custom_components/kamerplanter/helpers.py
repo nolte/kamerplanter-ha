@@ -263,7 +263,7 @@ def run_timeline_rows(
         if species_of[i] != species_of[current]:
             continue
         if i < current:
-            rows[i] = {**row, "status": "completed"}
+            rows[i] = {**row, "status": "completed", "projected_start": None}
         elif i == current:
             rows[i] = {
                 **row,

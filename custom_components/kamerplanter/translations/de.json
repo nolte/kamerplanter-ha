@@ -531,6 +531,9 @@
     "adjustment_target_required": {
       "message": "Eine Korrektur braucht einen Ziel-EC oder einen Ziel-pH."
     },
+    "fill_tank_dosages_unread": {
+      "message": "Die Befüllung von Tank {tank} wurde nicht erfasst: Die aktuellen Dosierungen konnten nicht aus Kamerplanter gelesen werden. Versuche es später erneut."
+    },
     "fill_tank_failed": {
       "message": "Tank {tank} konnte nicht befüllt werden: {error}"
     },

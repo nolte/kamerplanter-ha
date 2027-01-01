@@ -56,7 +56,9 @@ Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewäh
 !!! info "Was `current_week` bedeutet"
     `current_week` ist die Woche des Nährstoffplans, für die die Dosierungen gelten. Das Backend leitet sie aus der aktuellen Phase ab, genau wie in der Kamerplanter-Weboberfläche. Bei Plänen, die dem Kalenderjahr folgen, ist es die Kalenderwoche. Gilt kein Eintrag des Plans, fehlt das Attribut und der Zustand ist `0`.
 
-    Kamerplanter bis 0.6.1 leitet die Woche nicht selbst ab. Die Integration zählt sie dann ab dem Beginn der Phase. Übernimmt die Integration die Änderung nach einem Backend-Upgrade nicht, lade sie neu.
+    Kamerplanter bis 0.6.1 leitet die Woche nicht selbst ab. Die Integration zählt sie dann ab dem Beginn der Phase. Ein Backend-Upgrade bemerkt die Integration innerhalb eines Tages; lade sie neu, wenn du nicht warten willst.
+
+    Lässt sich die Woche nicht lesen, behält der Kanal seine letzten Werte. Gibt es bei einem Run oder Standort keine früheren Werte, ist der Zustand `unknown`.
 
 !!! info "Woher der Gießtermin kommt"
     Die Integration berechnet den Termin nicht selbst. Sie übernimmt ihn vom Backend:

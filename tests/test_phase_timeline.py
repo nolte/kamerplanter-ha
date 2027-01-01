@@ -309,6 +309,10 @@ def test_run_phase_is_the_dominant_one(
             attrs[name]["status"] for name in ("seedling", "vegetative", "flowering")
         ] == statuses
         assert attrs[phase]["days"] == days
+        # Only the current phase counts on, and nothing completed lies ahead.
+        for name in ("seedling", "vegetative"):
+            if attrs[name]["status"] == "completed":
+                assert attrs[name]["days"] == (14 if name == "seedling" else None)
         assert attrs["all_phases"] == counts
         assert attrs["total_plant_count"] == 4
         assert attrs["dominant_phase_count"] == 3
@@ -346,6 +350,28 @@ def test_dominant_phase_the_timeline_lacks_has_no_progress() -> None:
     assert sensor.extra_state_attributes["current_phase_name"] == "fruiting"
     assert "phase_week" not in sensor.extra_state_attributes
     assert _location_state(LocationRunNextPhaseSensor, run).native_value is None
+
+
+def test_skipped_phase_has_no_projected_start() -> None:
+    """A phase most plants have left does not begin in the future."""
+    run = _mixed_run("flowering", flowering=3, seedling=1)
+    seedling, vegetative, flowering = run["_timeline"][0]["phases"]
+    seedling |= {"status": "current", "actual_duration_days": None}
+    vegetative |= {
+        "status": "projected",
+        "actual_entered_at": None,
+        "projected_start": _days_ago(-5),
+    }
+
+    attrs = _run_attrs(run)
+
+    assert attrs["seedling"]["days"] is None
+    assert attrs["vegetative"] == {
+        "status": "completed",
+        "started": None,
+        "date": None,
+        "days": None,
+    }
 
 
 def test_dominant_phase_of_the_second_species() -> None:

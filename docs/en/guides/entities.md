@@ -56,7 +56,9 @@ The integration creates entities for you. You get one set per selected plant, lo
 !!! info "What `current_week` means"
     `current_week` is the week of the nutrient plan that the dosages apply to. The backend derives it from the current phase, just as in the Kamerplanter web UI. For plans that follow the calendar year, it is the calendar week. If no entry of the plan applies, the attribute is missing and the state is `0`.
 
-    Kamerplanter up to 0.6.1 does not derive the week itself. The integration then counts it from the start of the phase. If the integration does not pick up the change after a backend upgrade, reload it.
+    Kamerplanter up to 0.6.1 does not derive the week itself. The integration then counts it from the start of the phase. The integration notices a backend upgrade within a day; reload it if you do not want to wait.
+
+    If the week cannot be read, the channel keeps its last values. At a run or location without earlier values, its state is `unknown`.
 
 !!! info "Where the watering date comes from"
     The integration does not compute the date itself. It takes it from the backend:

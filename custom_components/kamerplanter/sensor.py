@@ -18,7 +18,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .coordinator import (
@@ -588,10 +587,6 @@ class PlantChannelSensor(KpSensorBase):
         self._attr_native_value = len(dosages)
         self._attr_extra_state_attributes = attrs
 
-    async def async_added_to_hass(self) -> None:
-        """Skip string-based restore — coordinator data takes precedence."""
-        await CoordinatorEntity.async_added_to_hass(self)
-
     @callback
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
@@ -946,10 +941,6 @@ class PlantPhaseTimelineSensor(KpSensorBase):
                 max_week = we
         return max_week * 7 if max_week > 0 else None
 
-    async def async_added_to_hass(self) -> None:
-        """Skip string-based restore for timeline sensor."""
-        await CoordinatorEntity.async_added_to_hass(self)
-
     @callback
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
@@ -981,9 +972,6 @@ class PlantNextPhaseSensor(KpSensorBase):
             plant, plant.get("current_phase")
         )
         self._attr_native_value = info["name"] if info else None
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -1075,10 +1063,6 @@ class RunPhaseTimelineSensor(KpSensorBase):
         self._attr_native_value = current or "unknown"
         self._attr_extra_state_attributes = _run_timeline_attributes(run)
 
-    async def async_added_to_hass(self) -> None:
-        """Skip string-based restore for timeline sensor."""
-        await CoordinatorEntity.async_added_to_hass(self)
-
     @callback
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
@@ -1099,9 +1083,6 @@ class RunNextPhaseSensor(KpSensorBase):
         resource = self._find_resource()
         if resource:
             self._attr_native_value = _run_next_phase(resource)
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -1182,10 +1163,6 @@ class RunChannelSensor(KpSensorBase):
             attrs["volume_liters"] = volume_liters
         self._attr_extra_state_attributes = attrs
 
-    async def async_added_to_hass(self) -> None:
-        """Skip string-based restore — coordinator data takes precedence."""
-        await CoordinatorEntity.async_added_to_hass(self)
-
     @callback
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
@@ -1207,7 +1184,7 @@ class RunChannelSensor(KpSensorBase):
                                 dosages[product] = ml
                         if volume is None:
                             volume = _extract_channel_volume(channel)
-            self._attr_native_value = len(dosages)
+            self._attr_native_value = _channel_state(resource, dosages)
             week = resource.get("_current_week")
             attrs: dict[str, Any] = {
                 f"{name} (ml/L)": val for name, val in dosages.items()
@@ -1220,6 +1197,11 @@ class RunChannelSensor(KpSensorBase):
         self.async_write_ha_state()
 
 
+def _channel_state(run: dict[str, Any], dosages: dict[str, float]) -> int | None:
+    """Return the number of fertilizers; ``None`` while the plan entry is unread."""
+    return None if run.get("_phase_entry_unread") else len(dosages)
+
+
 def _run_phases(run: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None]:
     """Return a run's phases for display and the index of the current one."""
     rows, current = run_timeline_rows(run)
@@ -1227,7 +1209,8 @@ def _run_phases(run: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None]:
     for p in rows:
         started = p.get("actual_entered_at")
         days = p.get("actual_duration_days")
-        if days is None and started:
+        # Only the current phase is still counting.
+        if days is None and started and p.get("status") == "current":
             entered = datetime.fromisoformat(started)
             if entered.tzinfo is None:
                 entered = entered.replace(tzinfo=timezone.utc)
@@ -1566,9 +1549,6 @@ class LocationRunNextPhaseSensor(_LocationSensorBase):
             self._attr_native_value = _run_next_phase(run) if run else None
         self.async_write_ha_state()
 
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
-
 
 class LocationRunPhaseTimelineSensor(_LocationSensorBase):
     """Full phase timeline from the primary assigned run."""
@@ -1592,9 +1572,6 @@ class LocationRunPhaseTimelineSensor(_LocationSensorBase):
                 self._attr_native_value = "empty"
                 self._attr_extra_state_attributes = {}
         self.async_write_ha_state()
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
 
 
 class LocationChannelSensor(_LocationSensorBase):
@@ -1623,10 +1600,6 @@ class LocationChannelSensor(_LocationSensorBase):
         if volume_liters:
             attrs["volume_liters"] = volume_liters
         self._attr_extra_state_attributes = attrs
-
-    async def async_added_to_hass(self) -> None:
-        """Skip string-based restore — coordinator data takes precedence."""
-        await CoordinatorEntity.async_added_to_hass(self)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -1657,7 +1630,7 @@ class LocationChannelSensor(_LocationSensorBase):
                                     dosages[product] = ml
                             if volume is None:
                                 volume = _extract_channel_volume(channel, tanks)
-                self._attr_native_value = len(dosages)
+                self._attr_native_value = _channel_state(run, dosages)
                 week = run.get("_current_week")
                 attrs: dict[str, Any] = {
                     f"{name} (ml/L)": val for name, val in dosages.items()
@@ -1715,9 +1688,6 @@ class LocationTankVolumeSensor(_LocationSensorBase):
         else:
             self._attr_native_value = None
         self.async_write_ha_state()
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
 
 
 class LocationTankSensor(_LocationSensorBase):
@@ -1777,9 +1747,6 @@ class LocationTankSensor(_LocationSensorBase):
                     }
                 )
         self.async_write_ha_state()
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
 
 
 # --- Standalone Tank device sensor ---
