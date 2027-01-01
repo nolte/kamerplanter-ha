@@ -65,7 +65,7 @@ Configurable under **Settings > Devices & Services > Kamerplanter > Configure**:
 | Locations | 300s | 120s | Sites, tanks (fills, alerts, maintenance), runs |
 | Tasks | 300s | 120s | Open tasks (pending and started), including the overdue ones |
 | IPM (Integrated Pest Management) | 120s | 60s | Pest pressure, harvest waiting period, inspection |
-| Weather | 1800s | 600s | Per-site frost forecast |
+| Weather | 1800s | 600s | Per-site frost forecast and water balance |
 
 ## Entities
 
@@ -77,13 +77,16 @@ Home Assistant builds entity IDs from the device name and the entity name in you
 `phase`, `days_in_phase`, `nutrient_plan`, `phase_timeline`, `next_phase`, `active_channels`, `days_until_watering`, `channel_mix` (one per channel), `pest_pressure`, `karenz_remaining`, `last_inspection_days`
 
 **Per planting run:**
-`run_status`, `plant_count`, `nutrient_plan`, `phase_timeline`, `next_phase`, `days_until_watering`, `channel_mix` (one per channel)
+`run_status`, `plant_count`, `nutrient_plan`, `phase_timeline`, `next_phase`, `days_until_watering`, `channel_mix` (one per channel); with a water balance also `net_irrigation_demand`, `recommended_irrigation_volume`
 
 **Per location:**
 `location_type`, `active_runs`, `active_plants`; with an active run also `phase`, `days_in_phase`, `nutrient_plan`, `next_phase`, `phase_timeline`, `channel_mix` (one per channel)
 
 **Per tank:**
 `tank_info`, `tank_volume` (capacity), `next_maintenance`
+
+**Per site:**
+`rain_yesterday` (measured)
 
 **Server:**
 `tasks_due_today`, `tasks_overdue`, `task_suggestions`, `next_watering`

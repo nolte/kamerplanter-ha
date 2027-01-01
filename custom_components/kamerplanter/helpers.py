@@ -864,3 +864,25 @@ async def async_complete_task(
                 "task": str(task.get("_display_name") or task.get("name") or task_key)
             },
         ) from err
+
+
+def run_water_balance(
+    sites: Sequence[Mapping[str, Any]] | None, run_key: str
+) -> tuple[Mapping[str, Any], Mapping[str, Any], list[Mapping[str, Any]]]:
+    """Return a run's water balance, its record of today and the following days.
+
+    All empty when the backend has no balance of today for the run. A record
+    counts as today's only by its date: a look-ahead record computed earlier is
+    a forecast, even once its day has come.
+    """
+    for site in sites or []:
+        site_balance = site.get("water_balance") or {}
+        today = site_balance.get("today")
+        for run in site_balance.get("runs") or []:
+            if run.get("run_key") != run_key or not today:
+                continue
+            days = sorted(run.get("days") or [], key=lambda d: d["demand_date"])
+            for day in days:
+                if day["demand_date"] == today and not day.get("is_lookahead"):
+                    return run, day, [d for d in days if d["demand_date"] > today]
+    return {}, {}, []

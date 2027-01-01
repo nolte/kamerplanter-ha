@@ -87,6 +87,22 @@ The integration creates entities for you. You get one set per selected plant, lo
 | Days Until Watering | `days_until_watering` | Days until the next date in the run's watering schedule. Attributes: `next_watering_date`, `channels` (next date per channel) | `1` |
 | *Name of the channel* | `channel_mix` | Fertilizers in the channel. Attributes: amount per fertilizer (ml/L), `current_week`, `volume_liters` | `3` |
 
+**Per planting run with a water balance** (Weather Coordinator):
+
+| Entity (name in HA) | Key | Description | Example |
+|--------|-----|------------|---------|
+| Net Irrigation Demand Today | `net_irrigation_demand` | Water the run still needs today (mm). Attributes: `date`, `balance_tier`, `fallback_reason`, `capacity_mm`, `store_start_mm`, `store_end_mm`, `et0_mm`, `etc_mm`, `lookahead` | `4.5` |
+| Recommended Irrigation Volume Today | `recommended_irrigation_volume` | The same demand as an amount of water for the area (L). Attributes: `date`, `lookahead` | `9.0` |
+
+!!! info "When a run has a water balance"
+    Kamerplanter (0.6.0 or later) computes the balance after it fetches the weather, for active runs at outdoor, greenhouse, and balcony sites with coordinates. The two sensors appear once the backend has computed a balance for the run. Other runs do not get them.
+
+    The balance belongs to a UTC calendar day. Until the computation of a new day has run, both sensors are `unknown`. The same applies if the balance cannot be read.
+
+    `lookahead` lists the following days with their value. Runs in containers or without soil data (`balance_tier: fallback`) have no look-ahead, and their `capacity_mm` and `store_*_mm` attributes are empty.
+
+    The volume refers to the area of the location. If you have not entered an area in Kamerplanter, it applies to 1 m².
+
 !!! tip "Run-specific attributes"
     Runs expose extra attributes on the `phase_timeline` sensor:
 
@@ -141,6 +157,18 @@ The sensors from "Growth Phase" onward exist only for locations with an active r
     A step nobody ever performed has no date. The `never_performed` attribute lists these steps, even while another step sets the state. If no step has a date, the state is `unknown`.
 
     If the dates cannot be read, the sensor is `unavailable`.
+
+---
+
+## Site Sensors
+
+**Per site** (Weather Coordinator):
+
+| Entity (name in HA) | Key | Description | Example |
+|--------|-----|------------|---------|
+| Measured Rain Yesterday | `rain_yesterday` | Measured rain of the site's last completed day (mm). Attributes: `date`, `source`, `forecast_mm` (the amount that had been forecast) | `3.4` |
+
+Without a measurement, the state is `unknown`, not `0`. The sensor exists only for sites with coordinates and needs Kamerplanter 0.6.0 or later.
 
 ---
 

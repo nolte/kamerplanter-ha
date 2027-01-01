@@ -87,6 +87,22 @@ Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewäh
 | Tage bis Giessen | `days_until_watering` | Tage bis zum nächsten Termin im Gießplan des Runs. Attribute: `next_watering_date`, `channels` (nächster Termin pro Kanal) | `1` |
 | *Name des Kanals* | `channel_mix` | Dünger im Kanal. Attribute: Menge pro Dünger (ml/L), `current_week`, `volume_liters` | `3` |
 
+**Pro Pflanzdurchlauf mit Wasserbilanz** (Weather Coordinator):
+
+| Entity (Name in HA) | Schlüssel | Beschreibung | Beispielwert |
+|--------|-----------|-------------|-------------|
+| Netto-Bewaesserungsbedarf heute | `net_irrigation_demand` | Wasser, das der Run heute noch braucht (mm). Attribute: `date`, `balance_tier`, `fallback_reason`, `capacity_mm`, `store_start_mm`, `store_end_mm`, `et0_mm`, `etc_mm`, `lookahead` | `4.5` |
+| Empfohlene Bewaesserungsmenge heute | `recommended_irrigation_volume` | Derselbe Bedarf als Wassermenge für die Fläche (L). Attribute: `date`, `lookahead` | `9.0` |
+
+!!! info "Wann ein Run eine Wasserbilanz hat"
+    Kamerplanter (ab 0.6.0) berechnet die Bilanz nach dem Wetterabruf, und zwar für aktive Runs an Freiland-, Gewächshaus- und Balkon-Sites mit Koordinaten. Die beiden Sensoren erscheinen, sobald das Backend eine Bilanz für den Run berechnet hat. Andere Runs bekommen sie nicht.
+
+    Die Bilanz gilt für einen UTC-Kalendertag. Bis die Berechnung eines neuen Tages gelaufen ist, sind beide Sensoren `unknown`. Dasselbe gilt, wenn sich die Bilanz nicht lesen lässt.
+
+    `lookahead` nennt die folgenden Tage mit ihrem Wert. Runs in Gefäßen oder ohne Bodendaten (`balance_tier: fallback`) haben keine Vorschau, und ihre Attribute `capacity_mm` und `store_*_mm` sind leer.
+
+    Die Menge bezieht sich auf die Fläche des Standorts. Hast du in Kamerplanter keine Fläche eingetragen, gilt sie für 1 m².
+
 !!! tip "Run-spezifische Attribute"
     Runs bieten zusätzliche Attribute auf dem `phase_timeline`-Sensor:
 
@@ -141,6 +157,18 @@ Die Sensoren ab „Wachstumsphase" gibt es nur für Standorte mit einem aktiven 
     Eine Wartung, die noch nie durchgeführt wurde, hat keinen Termin. Das Attribut `never_performed` nennt diese Wartungen, auch wenn eine andere den Zustand bestimmt. Hat keine Wartung einen Termin, ist der Zustand `unknown`.
 
     Lassen sich die Termine nicht lesen, ist der Sensor `unavailable`.
+
+---
+
+## Site-Sensoren
+
+**Pro Site** (Weather Coordinator):
+
+| Entity (Name in HA) | Schlüssel | Beschreibung | Beispielwert |
+|--------|-----------|-------------|-------------|
+| Gemessener Regen gestern | `rain_yesterday` | Gemessener Regen des letzten abgeschlossenen Tages der Site (mm). Attribute: `date`, `source`, `forecast_mm` (die vorhergesagte Menge) | `3.4` |
+
+Ohne Messung ist der Zustand `unknown`, nicht `0`. Den Sensor gibt es nur für Sites mit Koordinaten, und er braucht Kamerplanter ab 0.6.0.
 
 ---
 

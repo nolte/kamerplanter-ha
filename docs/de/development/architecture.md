@@ -65,7 +65,7 @@ Sechs `DataUpdateCoordinator`-Instanzen, jede mit eigenem Intervall. Der Coordin
 | **Run** | Pflanzdurchläufe, Run-Status, Pflanzenanzahl | 300s |
 | **Task** | Offene Aufgaben (anstehend und begonnen), auch die überfälligen | 300s |
 | **IPM** (Integrierter Pflanzenschutz) | Schädlingsdruck, Karenz (Wartezeit vor der Ernte), Erntesicherheit | 120s |
-| **Weather** | Frostvorhersage pro Standort | 1800s |
+| **Weather** | Frostvorhersage und Wasserbilanz pro Site | 1800s |
 
 !!! info "Warum 6 Coordinators?"
     Die Coordinators sind getrennt. So fragt die Integration Schädlingsdaten (120s) häufiger und die Wettervorhersage (1800s) seltener ab als Stammdaten (300s). Jeder Coordinator hat einen eigenen Fehler-Counter und eine eigene Recovery.
@@ -74,7 +74,7 @@ Sechs `DataUpdateCoordinator`-Instanzen, jede mit eigenem Intervall. Der Coordin
 
 | Datei | Plattform | Entities | Coordinators |
 |-------|-----------|----------|----------------|
-| `sensor.py` | `sensor` | Pflanzen, Runs, Standorte, Tanks, Server | Plant, Location, Run, Task, IPM |
+| `sensor.py` | `sensor` | Pflanzen, Runs, Standorte, Tanks, Sites, Server | Plant, Location, Run, Task, IPM, Weather |
 | `binary_sensor.py` | `binary_sensor` | Attention, Care, Erntefreigabe, Schädlingsalarm, Tank-Problem, Frost | Task, IPM, Location, Weather |
 | `calendar.py` | `calendar` | Phasen, Aufgaben | Plant, Task |
 | `todo.py` | `todo` | Aufgabenliste | Task |

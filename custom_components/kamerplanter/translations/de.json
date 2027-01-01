@@ -226,6 +226,15 @@
       "next_maintenance": {
         "name": "Naechste Wartung"
       },
+      "net_irrigation_demand": {
+        "name": "Netto-Bewaesserungsbedarf heute"
+      },
+      "recommended_irrigation_volume": {
+        "name": "Empfohlene Bewaesserungsmenge heute"
+      },
+      "rain_yesterday": {
+        "name": "Gemessener Regen gestern"
+      },
       "fill_level": {
         "name": "Fuellstand"
       },

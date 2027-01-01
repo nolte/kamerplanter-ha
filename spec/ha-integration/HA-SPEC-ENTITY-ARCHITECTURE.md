@@ -151,6 +151,8 @@ def _slugify_key(key: str) -> str:
 | `phase_timeline` | `phase_timeline` | — | — | — |
 | `next_phase` | `next_phase` | — | — | — |
 | `{channel}_mix` | `channel_mix` | — | — | — |
+| `net_demand_mm` | `net_irrigation_demand` | — | `mm` | MEASUREMENT |
+| `recommended_volume_liters` | `recommended_irrigation_volume` | VOLUME | `L` | — |
 
 ### 3.3 Location Sensors
 
@@ -174,6 +176,12 @@ def _slugify_key(key: str) -> str:
 | `ph` | — | — | `pH` | MEASUREMENT |
 | `water_temp` | — | TEMPERATURE | `°C` | MEASUREMENT |
 | `solution_age_days` | — | — | `d` | MEASUREMENT |
+
+### 3.4a Site Sensors
+
+| key | translation_key | device_class | unit | state_class |
+|-----|----------------|-------------|------|-------------|
+| `rain_yesterday` | `rain_yesterday` | PRECIPITATION | `mm` | MEASUREMENT |
 
 ### 3.5 Global Sensors (Server Device)
 

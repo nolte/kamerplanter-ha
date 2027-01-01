@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from math import inf
 from typing import Any
@@ -11,16 +12,19 @@ from typing import Any
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTime, UnitOfVolume
+from homeassistant.const import UnitOfPrecipitationDepth, UnitOfTime, UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
+from .const import DOMAIN
 from .coordinator import (
     KamerplanterLocationCoordinator,
     KamerplanterPlantCoordinator,
@@ -35,6 +39,7 @@ from .entity import (
     plant_device_info,
     run_device_info,
     server_device_info,
+    site_device_info,
     tank_device_info,
 )
 from .helpers import (
@@ -50,6 +55,7 @@ from .helpers import (
     plant_display_name,
     resolve_plan_volume,
     run_timeline_rows,
+    run_water_balance,
     watering_deferral_attributes,
 )
 
@@ -130,6 +136,7 @@ async def async_setup_entry(
     loc_coord: KamerplanterLocationCoordinator = coordinators["locations"]
     task_coord: KamerplanterTaskCoordinator = coordinators["tasks"]
     ipm_coord = coordinators.get("ipm")
+    weather_coord = coordinators.get("weather")
 
     entities: list[SensorEntity] = []
 
@@ -286,6 +293,58 @@ async def async_setup_entry(
 
     if run_coord:
         entry.async_on_unload(run_coord.async_add_listener(_on_run_update))
+
+    # Water balance sensors — discovered dynamically, because a run has a balance
+    # only after the backend's next computation.
+    known_water_balance: set[str] = set()
+    entity_reg = er.async_get(hass)
+
+    def _discover_water_balance() -> list[SensorEntity]:
+        sites = [
+            site
+            for site in (weather_coord.data if weather_coord else None) or []
+            if "water_balance" in site
+        ]
+        if not sites:
+            return []
+        candidates: list[SensorEntity] = [
+            SiteRainYesterdaySensor(
+                weather_coord, entry, site["key"], site_device_info(entry, site)
+            )
+            for site in sites
+        ]
+        for run in (run_coord.data if run_coord else None) or []:
+            if run.get("status") in ("completed", "cancelled"):
+                continue
+            has_balance = bool(run_water_balance(sites, run["key"])[0])
+            dev = run_device_info(entry, run)
+            for description in RUN_WATER_BALANCE_SENSORS:
+                sensor = RunWaterBalanceSensor(
+                    weather_coord, entry, run["key"], description, dev
+                )
+                # A run that had a balance before keeps its sensors after a
+                # restart, also while today's computation is still due.
+                if has_balance or entity_reg.async_get_entity_id(
+                    "sensor", DOMAIN, sensor.unique_id
+                ):
+                    candidates.append(sensor)
+        new = [s for s in candidates if s.unique_id not in known_water_balance]
+        known_water_balance.update(s.unique_id for s in new)
+        return new
+
+    entities.extend(_discover_water_balance())
+
+    @callback
+    def _on_water_balance_update() -> None:
+        new = _discover_water_balance()
+        if new:
+            async_add_entities(new)
+
+    for coordinator in (weather_coord, run_coord):
+        if coordinator:
+            entry.async_on_unload(
+                coordinator.async_add_listener(_on_water_balance_update)
+            )
 
     # Location sensors — each location becomes a device
     if loc_coord.data:
@@ -1202,6 +1261,129 @@ class RunChannelSensor(KpSensorBase):
                 attrs["volume_liters"] = volume
             self._attr_extra_state_attributes = attrs
         self.async_write_ha_state()
+
+
+@dataclass(frozen=True, kw_only=True)
+class RunWaterBalanceDescription(SensorEntityDescription):
+    """A value of a run's daily water balance.
+
+    ``key`` names the field of a day's record.
+    """
+
+    run_attributes: tuple[str, ...] = ()
+    day_attributes: tuple[str, ...] = ()
+
+
+RUN_WATER_BALANCE_SENSORS: tuple[RunWaterBalanceDescription, ...] = (
+    # A water depth, but not precipitation, so without a device class.
+    RunWaterBalanceDescription(
+        key="net_demand_mm",
+        translation_key="net_irrigation_demand",
+        native_unit_of_measurement=UnitOfPrecipitationDepth.MILLIMETERS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        run_attributes=("balance_tier", "fallback_reason", "capacity_mm"),
+        day_attributes=("store_start_mm", "store_end_mm", "et0_mm", "etc_mm"),
+    ),
+    # Neither a stored volume (VOLUME_STORAGE) nor a consumption: Home Assistant
+    # accepts VOLUME only as a running total or without a state class.
+    RunWaterBalanceDescription(
+        key="recommended_volume_liters",
+        translation_key="recommended_irrigation_volume",
+        device_class=SensorDeviceClass.VOLUME,
+        native_unit_of_measurement=UnitOfVolume.LITERS,
+        suggested_display_precision=1,
+    ),
+)
+
+
+class RunWaterBalanceSensor(KpSensorBase):
+    """Irrigation value of today for a run, with the following days.
+
+    Backed by the weather coordinator. Unknown while the backend has no balance
+    of today for the run or its site cannot be read.
+    """
+
+    entity_description: RunWaterBalanceDescription
+
+    def __init__(
+        self,
+        coordinator: Any,
+        entry: ConfigEntry,
+        key: str,
+        description: RunWaterBalanceDescription,
+        dev: DeviceInfo,
+    ) -> None:
+        super().__init__(coordinator, entry, key, description.key, dev)
+        self.entity_description = description
+
+    @property
+    def available(self) -> bool:
+        """Return True while the coordinator works; its data holds sites, not runs."""
+        return self.coordinator.last_update_success
+
+    @property
+    def native_value(self) -> float | None:
+        """Return today's value."""
+        _, today, _ = run_water_balance(self.coordinator.data, self._resource_key)
+        return today.get(self.entity_description.key)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the day of the value, its background and the look-ahead."""
+        description = self.entity_description
+        run, today, following = run_water_balance(
+            self.coordinator.data, self._resource_key
+        )
+        return {
+            "date": today.get("demand_date"),
+            **{name: run.get(name) for name in description.run_attributes},
+            **{name: today.get(name) for name in description.day_attributes},
+            "lookahead": [
+                {"date": day["demand_date"], description.key: day.get(description.key)}
+                for day in following
+            ],
+        }
+
+
+class SiteRainYesterdaySensor(KpSensorBase):
+    """Measured rain of a site's last completed local day.
+
+    Unknown without a measurement, which is not the same as no rain.
+    """
+
+    _attr_translation_key = "rain_yesterday"
+    _attr_device_class = SensorDeviceClass.PRECIPITATION
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPrecipitationDepth.MILLIMETERS
+    _attr_suggested_display_precision = 1
+
+    def __init__(
+        self, coordinator: Any, entry: ConfigEntry, key: str, dev: DeviceInfo
+    ) -> None:
+        super().__init__(coordinator, entry, key, "rain_yesterday", dev)
+        self._attr_unique_id = (
+            f"{entry.entry_id}_kp_site_{_slugify_key(key)}_rain_yesterday"
+        )
+
+    @property
+    def _rain(self) -> dict[str, Any]:
+        balance = (self._find_resource() or {}).get("water_balance") or {}
+        return balance.get("previous_day") or {}
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the measured amount."""
+        return self._rain.get("measured_mm")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the day, the source and the amount that had been forecast."""
+        return {
+            "date": self._rain.get("day"),
+            "source": self._rain.get("measured_source"),
+            "forecast_mm": self._rain.get("forecast_mm"),
+        }
 
 
 def _channel_state(run: dict[str, Any], dosages: dict[str, float]) -> int | None:

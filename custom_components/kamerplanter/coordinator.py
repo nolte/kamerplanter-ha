@@ -1129,7 +1129,7 @@ class KamerplanterIpmCoordinator(KamerplanterCoordinator):
 
 
 class KamerplanterWeatherCoordinator(KamerplanterCoordinator):
-    """Coordinator for the per-site weather forecast + proactive frost warning.
+    """Coordinator for the per-site weather forecast, frost warning, water balance.
 
     Reads ``GET /sites/{site_key}/weather-forecast`` once per site (issue #53).
     The per-location frost endpoint no longer carries the proactive forecast
@@ -1141,6 +1141,9 @@ class KamerplanterWeatherCoordinator(KamerplanterCoordinator):
     sensors reuse ``find_by_key``. Sites are not subject to the HA-publish
     opt-in gate (there is no ``site`` published-key type), so every site with a
     reachable forecast surfaces a frost sensor.
+
+    ``GET /sites/{site_key}/water-balance`` adds a second read per site. The
+    backend writes it after a weather fetch, several times a day at most.
     """
 
     def __init__(
@@ -1179,11 +1182,9 @@ class KamerplanterWeatherCoordinator(KamerplanterCoordinator):
         if not site_key:
             # Isolated by the caller's gather; only this malformed site is skipped.
             raise UpdateFailed("Site is missing its key")
-        try:
-            forecast = await self.api.async_get_site_weather_forecast(site_key)
-        except KamerplanterApiError:
-            forecast = None
-        forecast = forecast or {}
+        forecast, water_balance = await asyncio.gather(
+            self._read_forecast(site_key), self._read_water_balance(site, site_key)
+        )
         return {
             "key": site_key,
             "name": site.get("name", site_key),
@@ -1192,4 +1193,32 @@ class KamerplanterWeatherCoordinator(KamerplanterCoordinator):
             "min_temperature": forecast.get("forecast_min_temperature"),
             "expected_date": forecast.get("forecast_expected_date"),
             "source": forecast.get("forecast_source"),
+            **water_balance,
         }
+
+    async def _read_forecast(self, site_key: str) -> dict[str, Any]:
+        try:
+            return await self.api.async_get_site_weather_forecast(site_key) or {}
+        except KamerplanterApiError:
+            return {}
+
+    async def _read_water_balance(
+        self, site: dict[str, Any], site_key: str
+    ) -> dict[str, Any]:
+        """Return the ``water_balance`` field of a site record.
+
+        ``None`` means the read failed. The field is missing when there can be no
+        balance: the backend has no such route, or the site has no coordinates,
+        without which the backend fetches no weather and computes no demand.
+        """
+        if site.get("gps_coordinates", True) is None:
+            return {}
+        balance = await self._async_read_optional(
+            "water balance",
+            f"water balance of site {site_key}",
+            dict,
+            lambda: self.api.async_get_site_water_balance(site_key),
+        )
+        return (
+            {} if self._route_missing("water balance") else {"water_balance": balance}
+        )

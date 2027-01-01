@@ -223,7 +223,8 @@ async def test_backend_without_the_routes(hass: HomeAssistant, caplog: Any) -> N
     requested = [path for path, _ in backend.requests]
     # The second tank is not asked for once the first proved the route missing.
     assert [requested.count(route) for route in routes] == [1, 0, 1]
-    assert "Could not read" not in caplog.text
+    assert "Could not read the alerts" not in caplog.text
+    assert "Could not read the due" not in caplog.text
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
