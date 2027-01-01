@@ -61,11 +61,11 @@ Six `DataUpdateCoordinator` ([HA's built-in polling manager](https://developers.
 | Coordinator | Data | Default Interval |
 |-------------|------|-----------------|
 | **Plant** | Plants, phases, dosages | 300s |
-| **Location** | Locations, tanks, fill levels | 300s |
+| **Location** | Locations, tanks, fills, tank alerts, tank maintenance | 300s |
 | **Run** | Planting runs, run status, plant counts | 300s |
 | **Task** | Open tasks (pending and started), including the overdue ones | 300s |
 | **IPM** (Integrated Pest Management) | Pest pressure, waiting period, harvest safety | 120s |
-| **Weather** | Per-site frost forecast | 1800s |
+| **Weather** | Per-site frost forecast and water balance | 1800s |
 
 !!! info "Why 6 coordinators?"
     Separating concerns lets the integration poll pest data (120s) more often and the weather forecast (1800s) less often than master data (300s). Each coordinator has its own error counter and recovery mechanism.
@@ -74,8 +74,8 @@ Six `DataUpdateCoordinator` ([HA's built-in polling manager](https://developers.
 
 | File | Platform | Entities | Coordinators |
 |------|----------|----------|----------------|
-| `sensor.py` | `sensor` | Plants, runs, locations, tanks, server | Plant, Location, Run, Task, IPM |
-| `binary_sensor.py` | `binary_sensor` | Attention, care, safe to harvest, pest alert, frost | Task, IPM, Weather |
+| `sensor.py` | `sensor` | Plants, runs, locations, tanks, sites, server | Plant, Location, Run, Task, IPM, Weather |
+| `binary_sensor.py` | `binary_sensor` | Attention, care, safe to harvest, pest alert, tank problem, frost | Task, IPM, Location, Weather |
 | `calendar.py` | `calendar` | Phases, tasks | Plant, Task |
 | `todo.py` | `todo` | Task list | Task |
 | `button.py` | `button` | Refresh all | — |

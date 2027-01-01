@@ -25,10 +25,12 @@ from .entity import (
     KamerplanterEntity,
     _slugify_key,
     find_by_key,
+    find_tank,
     location_device_info,
     plant_device_info,
     server_device_info,
     site_device_info,
+    tank_device_info,
 )
 from .helpers import overdue_tasks
 
@@ -93,6 +95,17 @@ async def async_setup_entry(
                         task_coordinator, loc_coordinator, entry, loc_key, dev
                     )
                 )
+
+    # Tank problem sensors. A published tank is listed once, at its location or
+    # at the holder; without the backend route it has no ``_alerts``.
+    for loc in loc_coordinator.data or []:
+        entities.extend(
+            TankProblemSensor(
+                loc_coordinator, entry, tank["key"], tank_device_info(entry, tank, loc)
+            )
+            for tank in loc.get("_tanks", [])
+            if tank.get("key") and "_alerts" in tank
+        )
 
     # Per-site proactive frost-forecast sensors (issue #53)
     if weather_coordinator is not None and weather_coordinator.data:
@@ -208,6 +221,68 @@ class LocationNeedsAttentionSensor(
         # current data instead of waiting on the restored state.
         if self.coordinator.data is not None:
             self._handle_coordinator_update()
+
+
+# ``severity`` of a backend tank alert, lowest first.
+_SEVERITIES: tuple[str, ...] = ("low", "medium", "high", "critical")
+
+
+def _severity_rank(alert: dict[str, Any]) -> int:
+    severity = alert.get("severity")
+    return _SEVERITIES.index(severity) if severity in _SEVERITIES else -1
+
+
+class TankProblemSensor(KamerplanterEntity, BinarySensorEntity):
+    """Problem reported by the backend for a tank's latest stored state.
+
+    Unavailable when the alerts cannot be read. A tank without a stored state
+    has no alerts either, which the backend does not tell apart.
+    """
+
+    _attr_translation_key = "tank_problem"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(
+        self,
+        coordinator: KamerplanterLocationCoordinator,
+        entry: ConfigEntry,
+        tank_key: str,
+        device_info: DeviceInfo,
+    ) -> None:
+        super().__init__(coordinator, entry.entry_id, device_info)
+        self._tank_key = tank_key
+        slug = _slugify_key(tank_key)
+        self._attr_unique_id = f"{entry.entry_id}_kp_tank_{slug}_problem"
+
+    @property
+    def _alerts(self) -> list[dict[str, Any]] | None:
+        tank = find_tank(self.coordinator.data, self._tank_key)
+        return tank.get("_alerts") if tank else None
+
+    @property
+    def available(self) -> bool:
+        """Return True only while the alerts are known."""
+        return super().available and self._alerts is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True while the tank has an alert."""
+        alerts = self._alerts
+        return None if alerts is None else bool(alerts)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the alerts and the highest severity among them."""
+        alerts = self._alerts or []
+        return {
+            "highest_severity": (
+                max(alerts, key=_severity_rank).get("severity") if alerts else None
+            ),
+            "alerts": [
+                {name: value for name, value in alert.items() if value is not None}
+                for alert in alerts
+            ],
+        }
 
 
 class CareOverdueSensor(KamerplanterEntity, RestoreEntity, BinarySensorEntity):

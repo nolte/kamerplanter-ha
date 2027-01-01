@@ -223,6 +223,18 @@
       "tank_volume": {
         "name": "Volume"
       },
+      "next_maintenance": {
+        "name": "Next Maintenance"
+      },
+      "net_irrigation_demand": {
+        "name": "Net Irrigation Demand Today"
+      },
+      "recommended_irrigation_volume": {
+        "name": "Recommended Irrigation Volume Today"
+      },
+      "rain_yesterday": {
+        "name": "Measured Rain Yesterday"
+      },
       "fill_level": {
         "name": "Fill Level"
       },
@@ -264,6 +276,9 @@
       },
       "care_overdue": {
         "name": "Care Overdue"
+      },
+      "tank_problem": {
+        "name": "Problem"
       },
       "harvest_safe": {
         "name": "Safe to Harvest"

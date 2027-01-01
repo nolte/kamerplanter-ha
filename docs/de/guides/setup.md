@@ -113,10 +113,10 @@ Konfigurierbar unter **Einstellungen** > **Integrationen** > **Kamerplanter** > 
 | Coordinator | Standard | Minimum | Daten |
 |-------------|----------|---------|-------|
 | **Plant** | 300s | 120s | Pflanzen, Phasen, Dosierungen (steuert auch den Run-Coordinator) |
-| **Location** | 300s | 120s | Standorte, Tanks, Füllstände |
+| **Location** | 300s | 120s | Standorte, Tanks, Befüllungen, Tank-Warnungen, Tank-Wartung |
 | **Task** | 300s | 120s | Offene Aufgaben (anstehend und begonnen), auch die überfälligen |
 | **IPM** (Integrierter Pflanzenschutz) | 120s | 60s | Schädlingsdruck, Karenz (Wartezeit vor der Ernte), Erntesicherheit |
-| **Weather** | 1800s | 600s | Frostvorhersage pro Standort |
+| **Weather** | 1800s | 600s | Frostvorhersage und Wasserbilanz pro Site |
 
 !!! tip "Überfällige Aufgaben früher sehen"
     Überfällige Aufgaben stammen aus demselben Abruf wie alle anderen Aufgaben. Das eigene Alarm-Intervall früherer Versionen gibt es nicht mehr; ein von dir gesetzter Wert hat keine Wirkung mehr. Um überfällige Aufgaben früher zu sehen, verkürze das Task-Intervall.

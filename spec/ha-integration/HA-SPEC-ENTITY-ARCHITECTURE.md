@@ -151,6 +151,8 @@ def _slugify_key(key: str) -> str:
 | `phase_timeline` | `phase_timeline` | — | — | — |
 | `next_phase` | `next_phase` | — | — | — |
 | `{channel}_mix` | `channel_mix` | — | — | — |
+| `net_demand_mm` | `net_irrigation_demand` | — | `mm` | MEASUREMENT |
+| `recommended_volume_liters` | `recommended_irrigation_volume` | VOLUME | `L` | — |
 
 ### 3.3 Location Sensors
 
@@ -168,11 +170,18 @@ def _slugify_key(key: str) -> str:
 |-----|----------------|-------------|------|-------------|
 | `info` | `tank_info` | — | — | — |
 | `volume` | `tank_volume` | VOLUME | `L` | MEASUREMENT |
+| `next_maintenance` | `next_maintenance` | TIMESTAMP | — | — |
 | `fill_level` | `fill_level` | — | `%` | MEASUREMENT |
 | `ec` | `ec_target` | — | `mS/cm` | MEASUREMENT |
 | `ph` | — | — | `pH` | MEASUREMENT |
 | `water_temp` | — | TEMPERATURE | `°C` | MEASUREMENT |
 | `solution_age_days` | — | — | `d` | MEASUREMENT |
+
+### 3.4a Site Sensors
+
+| key | translation_key | device_class | unit | state_class |
+|-----|----------------|-------------|------|-------------|
+| `rain_yesterday` | `rain_yesterday` | PRECIPITATION | `mm` | MEASUREMENT |
 
 ### 3.5 Global Sensors (Server Device)
 
@@ -192,6 +201,7 @@ def _slugify_key(key: str) -> str:
 | `loc_needs_attention` | `needs_attention` | PROBLEM | — |
 | `harvest_safe` | `harvest_safe` | — | — |
 | `pest_alert` | `pest_alert` | PROBLEM | — |
+| `tank_problem` | `tank_problem` | PROBLEM | — |
 | `frost_forecast` | `frost_forecast` | COLD | — |
 
 Die frueher hier gefuehrte Entity `sensor_offline` (CONNECTIVITY, DIAGNOSTIC) ist entfernt: das Backend liefert keinen Sensor-Health-Status. `__init__.py` loescht einen noch registrierten Eintrag beim Setup aus der Entity Registry.

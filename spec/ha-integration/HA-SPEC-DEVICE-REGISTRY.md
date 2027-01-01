@@ -207,6 +207,15 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 | `next_phase` | Naechste erwartete Phase | — | — | Zeile nach der aktuellen Phase in `_timeline` |
 | `days_until_watering` | Tage bis naechste Bewässerung | `d` | MEASUREMENT | `run["_watering_schedule"]` — Giessplan-Vorschau des Backends (90 Tage), naechster Termin ueber alle Kanaele |
 | `channel_mix` (dynamisch) | Mischverhaeltnis pro Duengekanal | — | — | `run["_current_phase_entries"]["delivery_channels"]` — 1 Entity pro Kanal |
+| `net_irrigation_demand` (dynamisch) | Netto-Bewaesserungsbedarf heute, Folgetage als Attribut `lookahead` | `mm` | MEASUREMENT | WeatherCoordinator: `site["water_balance"]["runs"][].days[].net_demand_mm` |
+| `recommended_irrigation_volume` (dynamisch) | Empfohlene Wassermenge heute, Folgetage als Attribut `lookahead` | `L` | — (device_class VOLUME) | WeatherCoordinator: `…days[].recommended_volume_liters` |
+
+**Wasserbilanz** (`GET /sites/{key}/water-balance`, ab Backend 0.6.0, ein Request pro Site und Poll):
+
+- Der heutige Datensatz ist der mit `demand_date == today` und `is_lookahead == false`, nicht der erste der Liste. Fehlt er, ist der Zustand `unknown`, nie `0`.
+- Lief die Berechnung noch nicht, ist `runs` leer. Die Run-Entities entstehen, sobald ein Run mit Device in einer Bilanz auftaucht; ist die Entity schon registriert, wird sie auch ohne heutige Bilanz angelegt. Entfernt werden sie mit dem Run-Device.
+- `recommended_irrigation_volume` hat keine state_class: VOLUME erlaubt nur TOTAL/TOTAL_INCREASING, VOLUME_STORAGE beschreibt einen Vorrat.
+- Kein Request fuer Sites ohne `gps_coordinates`; fehlt dem Backend die Route, wird sie erst nach einem Tag erneut angefragt.
 
 ---
 
@@ -244,6 +253,18 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 |----------------|-------------|------|-------------|-------------|-------------|
 | `tank_info` | Zusammenfassung: Name, Typ, letzter Fill, verknuepfte HA-Sensoren | — | — | — | Tank-Daten + `_latest_fill` + `_ha_sensors` |
 | `tank_volume` | Tankvolumen (Kapazitaet) | `L` | MEASUREMENT | VOLUME_STORAGE | `tank["volume_liters"]` |
+| `next_maintenance` | Fruehester Termin der aktiven Wartungsplaene, ueberfaellig = Vergangenheit. Attribute: `maintenance_type`, `status`, `days_until`, `priority`, `never_performed` | — | — | TIMESTAMP | `tank["_maintenance"]` aus `GET /tanks/maintenance/due` (ein Request fuer alle Tanks) |
+
+#### Binary Sensors
+
+| translation_key | Beschreibung | device_class | Datenquelle |
+|----------------|-------------|-------------|-------------|
+| `tank_problem` | Backend meldet mindestens eine Warnung. Attribute: `alerts`, `highest_severity` | PROBLEM | `tank["_alerts"]` aus `GET /tanks/{key}/alerts` (ein Request pro Tank) |
+
+- Fehlgeschlagener Read: Feld ist `None`, die Entity ist `unavailable`. Fehlt dem Backend die Route, fehlt das Feld und die Entity wird nicht angelegt; die Route wird erst nach einem Tag erneut angefragt.
+- Wartung ohne Protokoll hat keinen Termin (`never_performed`). Backends bis 0.6.1 melden stattdessen den Zeitpunkt der Anfrage; `normalize_maintenance` gleicht das an (`due_soon`, `days_until == 0`, Termin hoechstens 5 Minuten von jetzt und nicht schon in der vorigen Antwort).
+- Gleitkommawerte der Warnungen werden in den Coordinator-Daten auf eine Nachkommastelle gerundet: das Alter der Loesung waechst mit jedem Read und wuerde sonst jeden Poll als Aenderung melden. Aus demselben Grund bleibt von der Wartung nur der naechste Schritt in den Daten.
+- Grenze: Die Warnungen beruhen auf dem zuletzt gespeicherten Tank-Zustand. Ohne Zustand ist die Liste leer und `tank_problem` ist `off`. Die gelesenen Tank-Daten zeigen nicht zuverlaessig, ob ein Zustand existiert: nur eine Befuellung mit gemessenem pH oder EC erzeugt einen, Messungen und Sensor-Sync erzeugen ihn ohne Befuellung.
 
 **Geplante Erweiterungen (wenn TankState-API verfuegbar):**
 
@@ -257,14 +278,24 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 
 ---
 
+### 4.6 Site Device Entities
+
+| translation_key | Beschreibung | Plattform | Unit | state_class | device_class | Datenquelle |
+|----------------|-------------|-----------|------|-------------|-------------|-------------|
+| `frost_forecast` | Frostwarnung aus der Wettervorhersage | binary_sensor | — | — | COLD | `GET /sites/{key}/weather-forecast` |
+| `rain_yesterday` | Gemessener Regen des letzten abgeschlossenen lokalen Tages; ohne Messung `unknown` | sensor | `mm` | MEASUREMENT | PRECIPITATION | `site["water_balance"]["previous_day"]["measured_mm"]` |
+
+---
+
 ## 5. Coordinator → Device → Entity Zuordnung
 
 | Coordinator | Polling | Devices | Entity-Typen |
 |-------------|---------|---------|-------------|
 | **PlantCoordinator** | 300s | Plant Instance | sensor (8 + dynamisch), binary_sensor (1) |
 | **RunCoordinator** | 300s | Planting Run | sensor (6 + dynamisch) |
-| **LocationCoordinator** | 300s | Location, Tank | sensor (11 + dynamisch), binary_sensor (1), sensor (2 Tank) |
+| **LocationCoordinator** | 300s | Location, Tank | sensor (11 + dynamisch), binary_sensor (1), sensor (3 Tank), binary_sensor (1 Tank) |
 | **TaskCoordinator** | 300s | Server, Plant Instance, Location | sensor (4: tasks_due_today, tasks_overdue, task_suggestions, next_watering), binary_sensor (`care_overdue` am Server, `needs_attention` pro Pflanze und Standort), calendar (1 tasks), todo (1) |
+| **WeatherCoordinator** | 1800s | Site, Planting Run | binary_sensor (1 Site), sensor (1 Site, 2 dynamisch pro Run) |
 
 ---
 

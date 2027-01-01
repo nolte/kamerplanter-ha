@@ -425,6 +425,17 @@ class KamerplanterApi:
             "GET", f"{self._tenant_prefix}/sites/{site_key}/weather-forecast"
         )
 
+    async def async_get_site_water_balance(self, site_key: str) -> dict[str, Any]:
+        """Fetch a site's stored water balance and the rain of its previous day.
+
+        ``runs`` holds only the runs the backend computed a demand for today; it
+        is empty when the daily computation has not run. Backends before 0.6.0
+        do not have this route.
+        """
+        return await self._request(
+            "GET", f"{self._tenant_prefix}/sites/{site_key}/water-balance"
+        )
+
     async def async_get_all_locations(self) -> PagedList:
         """Fetch all locations across all sites (including nested children).
 
@@ -720,6 +731,21 @@ class KamerplanterApi:
             "POST",
             f"{self._tenant_prefix}/watering-logs",
             json=payload,
+        )
+
+    async def async_get_tank_alerts(self, tank_key: str) -> list[dict[str, Any]]:
+        """Fetch the alerts of a tank, computed from its latest stored state.
+
+        Empty without a problem, but also for a tank without a stored state.
+        """
+        return await self._request(
+            "GET", f"{self._tenant_prefix}/tanks/{tank_key}/alerts"
+        )
+
+    async def async_get_due_maintenance(self) -> list[dict[str, Any]]:
+        """Fetch the next date of every active maintenance schedule of all tanks."""
+        return await self._request(
+            "GET", f"{self._tenant_prefix}/tanks/maintenance/due"
         )
 
     async def async_get_tank_sensors(self, tank_key: str) -> list[dict[str, Any]]:

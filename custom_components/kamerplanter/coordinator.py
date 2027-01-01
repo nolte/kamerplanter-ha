@@ -49,6 +49,9 @@ from .helpers import (
     annotate_tasks_with_names,
     dominant_phase,
     drop_duplicate_care_tasks,
+    maintenance_dates,
+    next_maintenance,
+    normalize_maintenance,
     normalize_tasks,
     parse_backend_datetime,
     phase_entry_for_week,
@@ -66,6 +69,16 @@ _CARE_HISTORY_LIMIT = 10
 
 # How long a backend that cannot derive the plan week is not asked for it again.
 _PLAN_WEEK_RETRY = timedelta(days=1)
+
+# How long a route the backend does not have is not asked for again.
+_MISSING_ROUTE_RETRY = timedelta(days=1)
+
+# Budget of a supplementary read. It is shorter than that of an update, so a
+# hanging one is given up and the update goes on without it.
+_OPTIONAL_READ_TIMEOUT = 10
+
+# Tank alerts whose value is an age in days, which grows with every read.
+_AGEING_ALERTS = frozenset({"solution_age", "biofilm_risk"})
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -303,6 +316,10 @@ class KamerplanterCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         super().__init__(*args, **kwargs)
         # Plants and runs whose dosages could not be read, to log it only once.
         self._dosages_unread: set[str] = set()
+        # The same for the supplementary reads of ``_async_read_optional``.
+        self._optional_unread: set[str] = set()
+        # Routes the backend does not have, and when to ask for them again.
+        self._missing_routes: dict[str, datetime] = {}
 
     @contextmanager
     def _backend_errors(self) -> Iterator[None]:
@@ -315,11 +332,13 @@ class KamerplanterCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             yield
         except TimeoutError as err:
             self._local_plan_week_until = None
+            self._missing_routes.clear()
             raise UpdateFailed("API request timed out") from err
         except KamerplanterAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except KamerplanterConnectionError as err:
             self._local_plan_week_until = None
+            self._missing_routes.clear()
             if isinstance(err, KamerplanterTenantAccessError):
                 self._raise_tenant_access_issue()
             raise UpdateFailed(str(err)) from err
@@ -340,6 +359,45 @@ class KamerplanterCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 "tenant": str(self.config_entry.data.get(CONF_TENANT_SLUG, ""))
             },
         )
+
+    def _route_missing(self, route: str) -> bool:
+        """Whether the backend proved not to have a route, lately."""
+        retry_at = self._missing_routes.get(route)
+        return retry_at is not None and dt_util.utcnow() < retry_at
+
+    async def _async_read_optional[T](
+        self,
+        route: str,
+        item: str,
+        expected: type[T],
+        read: Callable[[], Awaitable[Any]],
+    ) -> T | None:
+        """Read data the update can do without; ``None`` when it is not available.
+
+        ``_route_missing(route)`` then tells a backend without the route from a
+        failed read. A failure is logged once until the read succeeds again.
+        """
+        if self._route_missing(route):
+            return None
+        try:
+            async with asyncio.timeout(_OPTIONAL_READ_TIMEOUT):
+                answer = await read()
+            # ``None`` is an unfollowed redirect or a non-JSON body.
+            if not isinstance(answer, expected):
+                raise KamerplanterConnectionError("Unexpected answer")
+        except KamerplanterUnknownRouteError:
+            self._missing_routes[route] = dt_util.utcnow() + _MISSING_ROUTE_RETRY
+            _LOGGER.debug("The backend has no route for the %s", route)
+            return None
+        except (KamerplanterApiError, TimeoutError) as err:
+            if item not in self._optional_unread:
+                self._optional_unread.add(item)
+                _LOGGER.warning(
+                    "Could not read the %s: %s", item, err or "request timed out"
+                )
+            return None
+        self._optional_unread.discard(item)
+        return answer
 
     async def _async_read_dosages(
         self, key: str, read: Callable[[], Awaitable[dict[str, Any]]]
@@ -599,6 +657,8 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
         self._fert_lookup: dict[str, str] = {}
         # ``None`` until the tanks were read, so "not read" is not "no tanks".
         self._all_tanks: list[dict[str, Any]] | None = None
+        # The dates of the last due-maintenance answer, as it was sent.
+        self._maintenance_dates: set[tuple[Any, ...]] = set()
 
     def _plan_followers(self) -> list[dict[str, Any]]:
         """Return the primary runs of the previous update."""
@@ -718,9 +778,13 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                 # and the device cleanup still find them without a dedicated
                 # coordinator. The opt-in semantics stay at the single
                 # ``_filter_published`` chokepoint.
-                published_tanks = _filter_published(
-                    self._all_tanks or [], published_tank
-                )
+                # Copies, because the tank list is kept across updates: enriching
+                # its rows would change the previous data too, and a change that
+                # is in both is not reported to the entities.
+                published_tanks = [
+                    dict(tank)
+                    for tank in _filter_published(self._all_tanks or [], published_tank)
+                ]
 
                 # Enrich every published tank once (fill status + HA sensor map),
                 # regardless of its location's publish state.
@@ -765,8 +829,63 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                 if orphan_tanks:
                     locations.append({TANK_HOLDER_MARKER: True, "_tanks": orphan_tanks})
 
-                self.data_complete = complete
-                return locations
+            # Not within the budget above: the reads before it can use up most of
+            # it, and a hanging read here would then fail the whole update.
+            await self._async_add_tank_monitoring(published_tanks)
+            self.data_complete = complete
+            return locations
+
+    async def _async_add_tank_monitoring(self, tanks: list[dict[str, Any]]) -> None:
+        """Add ``_alerts`` and ``_maintenance`` to the tanks.
+
+        ``None`` means the read failed. Without the backend route the field is
+        missing, so that no entity is created for it.
+
+        Only what is shown is kept, and ages are rounded: any difference to the
+        previous data makes all entities update.
+        """
+        tanks = [tank for tank in tanks if tank.get("key")]
+        if not tanks:
+            return
+
+        async def read_alerts(tank: dict[str, Any]) -> None:
+            key = tank["key"]
+            alerts = await self._async_read_optional(
+                "tank alerts",
+                f"alerts of tank {key}",
+                list,
+                lambda: self.api.async_get_tank_alerts(key),
+            )
+            if self._route_missing("tank alerts"):
+                return
+            for alert in alerts or []:
+                if alert.get("type") in _AGEING_ALERTS and alert.get("value"):
+                    alert["value"] = round(alert["value"], 1)
+            tank["_alerts"] = alerts
+
+        async def read_maintenance() -> None:
+            due = await self._async_read_optional(
+                "tank maintenance",
+                "due tank maintenance",
+                list,
+                self.api.async_get_due_maintenance,
+            )
+            if self._route_missing("tank maintenance"):
+                return
+            if due is not None:
+                dates = maintenance_dates(due)
+                normalize_maintenance(due, dt_util.utcnow(), self._maintenance_dates)
+                self._maintenance_dates = dates
+            for tank in tanks:
+                tank["_maintenance"] = (
+                    None
+                    if due is None
+                    else next_maintenance(
+                        [item for item in due if item.get("tank_key") == tank["key"]]
+                    )
+                )
+
+        await asyncio.gather(read_maintenance(), *(read_alerts(t) for t in tanks))
 
 
 class KamerplanterRunCoordinator(KamerplanterCoordinator):
@@ -1029,7 +1148,7 @@ class KamerplanterIpmCoordinator(KamerplanterCoordinator):
 
 
 class KamerplanterWeatherCoordinator(KamerplanterCoordinator):
-    """Coordinator for the per-site weather forecast + proactive frost warning.
+    """Coordinator for the per-site weather forecast, frost warning, water balance.
 
     Reads ``GET /sites/{site_key}/weather-forecast`` once per site (issue #53).
     The per-location frost endpoint no longer carries the proactive forecast
@@ -1041,6 +1160,9 @@ class KamerplanterWeatherCoordinator(KamerplanterCoordinator):
     sensors reuse ``find_by_key``. Sites are not subject to the HA-publish
     opt-in gate (there is no ``site`` published-key type), so every site with a
     reachable forecast surfaces a frost sensor.
+
+    ``GET /sites/{site_key}/water-balance`` adds a second read per site. The
+    backend writes it after a weather fetch, several times a day at most.
     """
 
     def __init__(
@@ -1079,11 +1201,9 @@ class KamerplanterWeatherCoordinator(KamerplanterCoordinator):
         if not site_key:
             # Isolated by the caller's gather; only this malformed site is skipped.
             raise UpdateFailed("Site is missing its key")
-        try:
-            forecast = await self.api.async_get_site_weather_forecast(site_key)
-        except KamerplanterApiError:
-            forecast = None
-        forecast = forecast or {}
+        forecast, water_balance = await asyncio.gather(
+            self._read_forecast(site_key), self._read_water_balance(site, site_key)
+        )
         return {
             "key": site_key,
             "name": site.get("name", site_key),
@@ -1092,4 +1212,32 @@ class KamerplanterWeatherCoordinator(KamerplanterCoordinator):
             "min_temperature": forecast.get("forecast_min_temperature"),
             "expected_date": forecast.get("forecast_expected_date"),
             "source": forecast.get("forecast_source"),
+            **water_balance,
         }
+
+    async def _read_forecast(self, site_key: str) -> dict[str, Any]:
+        try:
+            return await self.api.async_get_site_weather_forecast(site_key) or {}
+        except KamerplanterApiError:
+            return {}
+
+    async def _read_water_balance(
+        self, site: dict[str, Any], site_key: str
+    ) -> dict[str, Any]:
+        """Return the ``water_balance`` field of a site record.
+
+        ``None`` means the read failed. The field is missing when there can be no
+        balance: the backend has no such route, or the site has no coordinates,
+        without which the backend fetches no weather and computes no demand.
+        """
+        if site.get("gps_coordinates", True) is None:
+            return {}
+        balance = await self._async_read_optional(
+            "water balance",
+            f"water balance of site {site_key}",
+            dict,
+            lambda: self.api.async_get_site_water_balance(site_key),
+        )
+        return (
+            {} if self._route_missing("water balance") else {"water_balance": balance}
+        )

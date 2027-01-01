@@ -57,7 +57,7 @@ custom_components/kamerplanter/
 ├── config_flow.py           # UI: URL → Auth → Tenant → Entity-Auswahl
 ├── coordinator.py           # DataUpdateCoordinator (REST API Polling)
 ├── sensor.py                # Sensor-Entities (Phase, VPD-Target, EC-Target, ...)
-├── binary_sensor.py         # Binary-Sensor-Entities (needs_attention, care_overdue, harvest_safe, pest_alert, frost_forecast)
+├── binary_sensor.py         # Binary-Sensor-Entities (needs_attention, care_overdue, harvest_safe, pest_alert, tank_problem, frost_forecast)
 ├── calendar.py              # Calendar-Entity (via iCal-Feed)
 ├── todo.py                  # Todo-Entity (fällige Tasks)
 ├── diagnostics.py           # Debug-Informationen (Config-Entry-Diagnostics)

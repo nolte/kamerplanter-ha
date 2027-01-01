@@ -12,7 +12,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Mapping, MutableMapping, Sequence
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.exceptions import ServiceValidationError
@@ -627,6 +627,66 @@ def parse_backend_datetime(value: Any) -> datetime | None:
         return None
 
 
+# Backend and Home Assistant clock may differ by this much.
+_CLOCK_TOLERANCE = timedelta(minutes=5)
+
+
+def maintenance_dates(due: Sequence[Mapping[str, Any]]) -> set[tuple[Any, ...]]:
+    """Return the dates of a due-maintenance answer, each with its schedule."""
+    return {
+        (item.get("tank_key"), item.get("schedule_key"), item.get("next_due"))
+        for item in due
+    }
+
+
+def normalize_maintenance(
+    due: Sequence[MutableMapping[str, Any]],
+    now: datetime,
+    previous_dates: set[tuple[Any, ...]],
+) -> None:
+    """Mark maintenance that was never performed the same way for every backend.
+
+    Such a step has no date (``never_performed``). Backends up to 0.6.1 report
+    it as due at the time of the request, a date that moves with every update. A
+    date the previous answer had too (``previous_dates``) is therefore a real one.
+    """
+    for item in due:
+        next_due = parse_backend_datetime(item.get("next_due"))
+        if (
+            next_due is not None
+            and item.get("status") == "due_soon"
+            and item.get("days_until") == 0
+            and abs(next_due - now) <= _CLOCK_TOLERANCE
+            and not maintenance_dates([item]) & previous_dates
+        ):
+            item.update(next_due=None, days_until=None, status="never_performed")
+
+
+def next_maintenance(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Return the step with the earliest date and the types never performed.
+
+    Without any date it is a step that was never performed; empty fields mean
+    that there is no step at all.
+    """
+    step = min(
+        steps,
+        key=lambda s: (
+            parse_backend_datetime(s.get("next_due"))
+            or datetime.max.replace(tzinfo=timezone.utc)
+        ),
+        default={},
+    )
+    fields = ("next_due", "maintenance_type", "status", "days_until", "priority")
+    return {
+        **{name: step.get(name) for name in fields},
+        "never_performed": [
+            other.get("maintenance_type")
+            for other in steps
+            if other.get("status") == "never_performed"
+        ],
+    }
+
+
 def _due_day(due_utc: datetime) -> date:
     """Return the calendar day a task is due on.
 
@@ -841,3 +901,25 @@ async def async_complete_task(
                 "task": str(task.get("_display_name") or task.get("name") or task_key)
             },
         ) from err
+
+
+def run_water_balance(
+    sites: Sequence[Mapping[str, Any]] | None, run_key: str
+) -> tuple[Mapping[str, Any], Mapping[str, Any], list[Mapping[str, Any]]]:
+    """Return a run's water balance, its record of today and the following days.
+
+    All empty when the backend has no balance of today for the run. A record
+    counts as today's only by its date: a look-ahead record computed earlier is
+    a forecast, even once its day has come.
+    """
+    for site in sites or []:
+        site_balance = site.get("water_balance") or {}
+        today = site_balance.get("today")
+        for run in site_balance.get("runs") or []:
+            if run.get("run_key") != run_key or not today:
+                continue
+            days = sorted(run.get("days") or [], key=lambda d: d["demand_date"])
+            for day in days:
+                if day["demand_date"] == today and not day.get("is_lookahead"):
+                    return run, day, [d for d in days if d["demand_date"] > today]
+    return {}, {}, []

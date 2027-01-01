@@ -153,3 +153,14 @@ def find_by_key(data: list[dict[str, Any]] | None, key: str) -> dict[str, Any] |
         if (item.get("key") or item.get("_key", "")) == key:
             return item
     return None
+
+
+def find_tank(
+    locations: list[dict[str, Any]] | None, tank_key: str
+) -> dict[str, Any] | None:
+    """Return a tank from the location coordinator's data."""
+    for location in locations or []:
+        for tank in location.get("_tanks", []):
+            if tank.get("key") == tank_key:
+                return tank
+    return None

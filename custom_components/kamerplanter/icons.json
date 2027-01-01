@@ -31,6 +31,10 @@
       "active_plants": { "default": "mdi:flower" },
       "tank_info": { "default": "mdi:barrel" },
       "tank_volume": { "default": "mdi:cup-water" },
+      "next_maintenance": { "default": "mdi:wrench-clock" },
+      "net_irrigation_demand": { "default": "mdi:water-minus" },
+      "recommended_irrigation_volume": { "default": "mdi:watering-can" },
+      "rain_yesterday": { "default": "mdi:weather-rainy" },
       "fill_level": { "default": "mdi:waves-arrow-up" },
       "tasks_due_today": { "default": "mdi:clipboard-check-outline" },
       "tasks_overdue": { "default": "mdi:clipboard-alert-outline" },
@@ -44,6 +48,7 @@
     "binary_sensor": {
       "needs_attention": { "default": "mdi:alert-circle" },
       "care_overdue": { "default": "mdi:watering-can-outline" },
+      "tank_problem": { "default": "mdi:barrel" },
       "harvest_safe": { "default": "mdi:fruit-cherries" },
       "pest_alert": { "default": "mdi:bug-check" },
       "frost_forecast": { "default": "mdi:snowflake-alert" }
