@@ -56,6 +56,7 @@ from .helpers import (
     resolve_plan_volume,
     run_timeline_rows,
     run_water_balance,
+    species_timelines,
     watering_deferral_attributes,
 )
 
@@ -1473,17 +1474,12 @@ def _run_phase_counts(run: dict[str, Any]) -> dict[str, Any]:
 def _run_timeline_attributes(run: dict[str, Any]) -> dict[str, Any]:
     """Return the attributes of a run's timeline: phases, progress and counts."""
     phases, current = _run_phases(run)
-    every_species = _display_phases(
-        [
-            row
-            for species in run.get("_timeline") or []
-            for row in species.get("phases") or []
-        ]
-    )
     # The card draws the steps in this order: the species in the current phase,
     # then what only other species have.
-    names = {p["phase"] for p in phases}
-    shown = [*phases, *(p for p in every_species if p["phase"] not in names)]
+    shown = list(phases)
+    for rows in species_timelines(run):
+        names = {p["phase"] for p in shown}
+        shown += [p for p in _display_phases(rows) if p["phase"] not in names]
     if current is not None:
         # A species may list a phase twice; the current one keeps its own row.
         shown.append(phases[current])

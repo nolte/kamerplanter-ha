@@ -505,15 +505,68 @@ def test_dominant_phase_no_species_is_in_now_stays_within_one(first: bool) -> No
     assert attrs["days_to_harvest"] == 21
 
 
-def test_last_completed_phase_of_the_last_species_counts() -> None:
-    earlier, later = _species("vegetative", 31), _species("flowering", 52)
-    for species, at in ((earlier, 1), (later, 2)):
-        species["phases"][at] |= {"status": "projected", "actual_entered_at": None}
-    attrs = _run_attrs(_species_run(None, earlier, later))
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize(
+    ("counts", "keys"),
+    [
+        ((10, 1), ("z", "a")),
+        # Equal or missing counts: the key decides, not the order of the answer.
+        ((4, 4), ("a", "z")),
+        ((None, None), ("a", "z")),
+    ],
+)
+@pytest.mark.parametrize("case", ["current", "dominant", "relabelled", "completed"])
+def test_species_with_the_most_plants_counts(
+    case: str,
+    counts: tuple[int | None, int | None],
+    keys: tuple[str, str],
+    first: bool,
+) -> None:
+    """Of several species that qualify, the choice never depends on their order."""
+    # 31 and 23 days after planting, both are in vegetative.
+    chosen, other = _species("vegetative", 31), _species("vegetative", 23)
+    if case == "relabelled":
+        chosen, other = _species("flowering", 52), _species("flowering", 44)
+    for species, count, key in zip((chosen, other), counts, keys, strict=True):
+        species |= {"plant_count": count, "species_key": key}
+        if case == "completed":
+            species["phases"][1] |= {"status": "projected", "actual_entered_at": None}
+    timeline = [chosen, other] if first else [other, chosen]
+    dominant = "vegetative" if case in ("dominant", "relabelled") else None
+    attrs = _run_attrs(_species_run(dominant, *timeline))
 
-    assert attrs["current_phase_name"] == "vegetative"
-    assert attrs["next_plan_phase"] == "flowering"
+    assert attrs["overall_days"] == (52 if case == "relabelled" else 31)
+    assert attrs["current_phase_name"] == (
+        "germination" if case == "completed" else "vegetative"
+    )
+
+
+def test_larger_species_outside_the_phase_does_not_count() -> None:
+    """The number of plants only decides between species in the phase."""
+    larger = _species("germination", 5) | {"plant_count": 10}
+    attrs = _run_attrs(
+        _species_run(
+            "flowering", larger, _species("flowering", 52) | {"plant_count": 1}
+        )
+    )
+
     assert attrs["overall_days"] == 52
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_phase_only_other_species_share_shows_the_larger_one(first: bool) -> None:
+    others = [
+        {
+            "species_key": key,
+            "plant_count": count,
+            "phases": [_row("fruiting", "fruiting", status)],
+        }
+        for key, count, status in (("a", 1, "projected"), ("b", 5, "completed"))
+    ]
+    timeline = others if first else others[::-1]
+    attrs = _run_attrs(_species_run("flowering", *timeline, _species("flowering", 52)))
+
+    assert attrs["fruiting"]["status"] == "completed"
 
 
 def test_current_row_wins_over_a_repeated_phase() -> None:

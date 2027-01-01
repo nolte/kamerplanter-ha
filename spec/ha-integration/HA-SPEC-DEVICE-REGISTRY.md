@@ -204,7 +204,7 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 | `plant_count` | Anzahl Pflanzen im Run | — | MEASUREMENT | `run["actual_quantity"]` |
 | `nutrient_plan` | Name des Naehrstoffplans | — | — | `run["_nutrient_plan"]["name"]` |
 | `phase_timeline` | Phase der meisten Pflanzen als State; Phasen-Historie, `all_phases`, `total_plant_count` und `dominant_phase_count` als Attribute | — | — | `run["phase_summary"]["dominant_phase"]`, ersatzweise `run["_timeline"]`; Fortschritt aus der Timeline-Zeile dieser Phase |
-| `next_phase` | Naechste erwartete Phase | — | — | Zeile nach der aktuellen Phase in `_timeline`, innerhalb derselben Art |
+| `next_phase` | Naechste erwartete Phase | — | — | Zeile nach der aktuellen Phase in `_timeline`, innerhalb derselben Art (bei mehreren in dieser Phase: die mit den meisten Pflanzen, bei Gleichstand nach `species_key`) |
 | `days_until_watering` | Tage bis naechste Bewässerung | `d` | MEASUREMENT | `run["_watering_schedule"]` — Giessplan-Vorschau des Backends (90 Tage), naechster Termin ueber alle Kanaele |
 | `channel_mix` (dynamisch) | Mischverhaeltnis pro Duengekanal | — | — | `run["_current_phase_entries"]["delivery_channels"]` — 1 Entity pro Kanal |
 | `net_irrigation_demand` (dynamisch) | Netto-Bewaesserungsbedarf heute, Folgetage als Attribut `lookahead` | `mm` | MEASUREMENT | WeatherCoordinator: `site["water_balance"]["runs"][].days[].net_demand_mm` |

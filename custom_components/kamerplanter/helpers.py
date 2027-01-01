@@ -227,6 +227,22 @@ def dominant_phase(run: Mapping[str, Any]) -> str | None:
     return (run.get("phase_summary") or {}).get("dominant_phase")
 
 
+def species_timelines(run: Mapping[str, Any]) -> list[list[dict[str, Any]]]:
+    """Return the phase rows of each species of a run, the most plants first.
+
+    The backend lists the species in no fixed order, so equal counts are ordered
+    by key: a choice between species must not change from one poll to the next.
+    """
+    ordered = sorted(
+        run.get("_timeline") or [],
+        key=lambda species: (
+            -(species.get("plant_count") or 0),
+            species.get("species_key") or "",
+        ),
+    )
+    return [species.get("phases") or [] for species in ordered]
+
+
 def run_timeline_rows(
     run: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], int | None]:
@@ -234,8 +250,8 @@ def run_timeline_rows(
 
     The backend returns a timeline per species. Each species has a cycle of its
     own, so only the rows of the species in the current phase belong together.
-    Without a current row it is the last species that completed a phase, else the
-    first one.
+    Without a current row it is a species that completed a phase, else any. Where
+    several qualify, the one with the most plants counts.
 
     The backend builds the timeline from one plant per species, which may be in
     another phase than most plants. The row of the dominant phase is then the
@@ -243,7 +259,7 @@ def run_timeline_rows(
     projected. ``None`` when no row is current or the timeline lacks the
     dominant phase.
     """
-    timelines = [species.get("phases") or [] for species in run.get("_timeline") or []]
+    timelines = species_timelines(run)
     phase = dominant_phase(run)
     candidates = [
         (rows, i)
@@ -255,13 +271,12 @@ def run_timeline_rows(
         if rows[i].get("status") == "current":
             return list(rows), i
     if not phase or not candidates:
-        completed = [
+        completed = (
             rows
             for rows in timelines
             if any(row.get("status") == "completed" for row in rows)
-        ]
-        shown = completed[-1:] or timelines[:1]
-        return list(shown[0]) if shown else [], None
+        )
+        return list(next(completed, timelines[0] if timelines else [])), None
 
     # Prefer a species whose plant was in the phase: its row has a start date.
     rows, current = next(
