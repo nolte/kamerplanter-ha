@@ -1912,7 +1912,7 @@ def _task_detail(task: dict[str, Any]) -> dict[str, Any]:
     """
     due_on = task["_due_on"]
     detail = {
-        "name": task.get("plant_name") or task.get("name", ""),
+        "name": task.get("plant_name") or task.get("_name") or task.get("name", ""),
         "task_key": task.get("key", ""),
         "category": task.get("category", ""),
         # Concrete care activity ("watering", "pest_check", ...); the card
@@ -2063,7 +2063,7 @@ def _suggestion_detail(task: dict[str, Any]) -> dict[str, Any]:
     due_on = task["_due_on"]
     return {
         "task_key": task.get("key", ""),
-        "title": task["_display_name"] if is_care else task.get("name", ""),
+        "title": task["_display_name"] if is_care else task["_name"],
         "plant_name": task.get("plant_name", ""),
         "reason": reason,
         "due_date": due_on.isoformat() if due_on else "",
@@ -2154,6 +2154,7 @@ class NextWateringSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
         if earliest_task:
             plant_name = (
                 earliest_task.get("plant_name")
+                or earliest_task.get("_name")
                 or earliest_task.get("name")
                 or "Unknown"
             )

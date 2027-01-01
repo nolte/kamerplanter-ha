@@ -70,7 +70,9 @@ _PLAN_WEEK_RETRY = timedelta(days=1)
 _LOGGER = logging.getLogger(__name__)
 
 
-async def _annotate_tasks(api: KamerplanterApi, tasks: list[dict[str, Any]]) -> None:
+async def _annotate_tasks(
+    api: KamerplanterApi, tasks: list[dict[str, Any]], language: str
+) -> None:
     """Attach readable plant/display names to a task list in place (issue #57).
 
     Loads the plant instances once to resolve each task's referenced plant into
@@ -83,7 +85,7 @@ async def _annotate_tasks(api: KamerplanterApi, tasks: list[dict[str, Any]]) -> 
     except Exception:  # noqa: BLE001
         _LOGGER.debug("Could not load plants for task name resolution")
         plants = []
-    annotate_tasks_with_names(tasks, plants)
+    annotate_tasks_with_names(tasks, plants, language)
 
 
 class TaskList(list[dict[str, Any]]):
@@ -113,14 +115,14 @@ class TaskList(list[dict[str, Any]]):
         return not self == other
 
 
-async def _fetch_open_tasks(api: KamerplanterApi) -> TaskList:
+async def _fetch_open_tasks(api: KamerplanterApi, language: str) -> TaskList:
     """Read all open tasks and suggestions and enrich them for the entities."""
     # The API client bounds each page read itself, so this needs no budget.
     rows = await api.async_get_open_tasks()
     normalize_tasks(rows)
     tasks = drop_duplicate_care_tasks([r for r in rows if not r.get("suggested")])
     suggestions = [row for row in rows if row.get("suggested")]
-    await _annotate_tasks(api, [*tasks, *suggestions])
+    await _annotate_tasks(api, [*tasks, *suggestions], language)
     return TaskList(tasks, suggestions)
 
 
@@ -868,7 +870,7 @@ class KamerplanterTaskCoordinator(KamerplanterCoordinator):
 
     async def _async_update_data(self) -> TaskList:
         with self._backend_errors():
-            return await _fetch_open_tasks(self.api)
+            return await _fetch_open_tasks(self.api, self.hass.config.language)
 
 
 def _days_until(date_iso: str | None) -> int | None:

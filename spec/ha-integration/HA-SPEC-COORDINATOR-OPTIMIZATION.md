@@ -232,7 +232,7 @@ Analog zu PlantCoordinator:
 
 ## 6. TaskCoordinator
 
-Liest die offenen Aufgaben einmal fuer alle Entities. Einen eigenen AlertCoordinator gibt es nicht (Issue #117): ueberfaellige Aufgaben sind eine reine Funktion seiner Daten (`helpers.overdue_tasks`). `_days_overdue` wird bei jedem Update neu berechnet und ist Teil der Daten, damit `always_update=False` einen Tageswechsel nicht verschluckt. Vorschlaege des Backends (`suggested`, Issue #111) kommen aus demselben Abruf und stehen getrennt in `data.suggestions`; `TaskList` vergleicht beides, damit auch eine reine Aenderung der Vorschlaege die Entities erreicht. Anpassungen:
+Liest die offenen Aufgaben einmal fuer alle Entities. Einen eigenen AlertCoordinator gibt es nicht (Issue #117): ueberfaellige Aufgaben sind eine reine Funktion seiner Daten (`helpers.overdue_tasks`). `_days_overdue` wird bei jedem Update neu berechnet und ist Teil der Daten, damit `always_update=False` einen Tageswechsel nicht verschluckt. Vorschlaege des Backends (`suggested`, Issue #111) kommen aus demselben Abruf und stehen getrennt in `data.suggestions`; `TaskList` vergleicht beides, damit auch eine reine Aenderung der Vorschlaege die Entities erreicht. Anzeigetexte (`_name`, `_instruction`, `_display_name`) nehmen bei deutscher `hass.config.language` `name_de`/`instruction_de`, sonst das Standardfeld (Issue #113). Pflegeart, Pflanzenzuordnung, Deduplizierung und Giess-Erkennung lesen immer `name`. Anpassungen:
 - `config_entry=entry` Parameter
 - `always_update=False`
 - `async_timeout.timeout(10)` (kuerzerer Timeout fuer simple Calls)

@@ -521,17 +521,34 @@ def resolve_task_activity(task: Mapping[str, Any]) -> str:
     return str(fallback).strip()
 
 
+def _task_text(task: Mapping[str, Any], field: str, language: str) -> str:
+    """Return a text of a task in the given language, for display only.
+
+    The backend keeps a German variant next to some texts. The default field is
+    the one to parse and to match on.
+    """
+    german = ""
+    if language.split("-")[0].lower() == "de":
+        german = str(task.get(f"{field}_de") or "").strip()
+    return german or str(task.get(field) or "").strip()
+
+
 def resolve_task_display_name(
-    task: Mapping[str, Any], index: Mapping[str, dict[str, str]]
+    task: Mapping[str, Any],
+    index: Mapping[str, dict[str, str]],
+    language: str = "en",
 ) -> str:
     """Reconstruct a task label as ``"<readable plant name> — <activity>"``.
 
-    Falls back to the raw backend name (which may embed the slug) only when the
-    task cannot be linked to a known plant instance, and never returns empty.
+    A translated name is the activity itself, as it does not follow the
+    backend's ``"<plant> — <activity>"`` pattern. Falls back to the raw backend
+    name (which may embed the slug) only when the task cannot be linked to a
+    known plant instance, and never returns empty.
     """
-    raw = str(task.get("name") or task.get("name_de") or "").strip()
+    name = str(task.get("name") or "").strip()
+    raw = _task_text(task, "name", language) or str(task.get("name_de") or "").strip()
     plant_name = resolve_task_plant_name(task, index)
-    activity = _task_activity(task, raw)
+    activity = raw if name and raw != name else _task_activity(task, raw)
     if plant_name:
         if activity:
             return f"{plant_name} {TASK_NAME_SEPARATOR} {activity}"
@@ -542,6 +559,7 @@ def resolve_task_display_name(
 def annotate_tasks_with_names(
     tasks: Sequence[MutableMapping[str, Any]] | None,
     plants: Sequence[Mapping[str, Any]] | None,
+    language: str = "en",
 ) -> None:
     """Enrich task dicts in place with readable ``plant_name`` + ``_display_name``.
 
@@ -549,8 +567,9 @@ def annotate_tasks_with_names(
     aggregate task sensors / care card), ``_display_name`` carries the full
     ``"<name> — <activity>"`` label (consumed by the todo list and task
     calendar), and ``_activity`` carries the bare care-activity slug (consumed
-    by the care card to label + icon each row). All are safe to call on any task
-    list; unresolved tasks keep their raw backend name.
+    by the care card to label + icon each row). ``_name`` and ``_instruction`` are
+    the backend's texts in ``language``. All are safe to call on any task list;
+    unresolved tasks keep their raw backend name.
     """
     index = build_plant_name_index(plants)
     plants_by_key = {
@@ -569,7 +588,9 @@ def annotate_tasks_with_names(
         entity_key = str(task.get("entity_key") or "").strip()
         if not task.get("entity_type") and entity_key in plants_by_key:
             task["plant_key"] = entity_key
-        task["_display_name"] = resolve_task_display_name(task, index)
+        task["_name"] = _task_text(task, "name", language)
+        task["_instruction"] = _task_text(task, "instruction", language)
+        task["_display_name"] = resolve_task_display_name(task, index, language)
         # Concrete care activity ("watering", "pest_check", ...) so the aggregate
         # task sensors / care card can show it instead of the generic
         # ``category == "care_reminder"`` every care task carries.

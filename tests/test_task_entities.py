@@ -243,3 +243,55 @@ def test_task_list_compares_tasks_and_suggestions() -> None:
     assert data != TaskList([], [{"key": "s"}])
     assert data != None  # noqa: E711 - the coordinator starts without data
     assert None != data  # noqa: E711
+
+
+async def test_task_texts_are_german_in_a_german_home_assistant(
+    hass: HomeAssistant, instance: Instance
+) -> None:
+    """To-do list, calendar and sensors show German; a switch takes one poll."""
+    hass.config.language = "de"
+    german = {
+        "name": "Water the bed",
+        "name_de": "Beet wässern",
+        "instruction": "Slowly.",
+        "instruction_de": "Langsam.",
+        "entity_key": None,
+    }
+    instance.tasks = [
+        _suggestion("open", "2026-06-10T20:00:00Z", **german, suggested=False),
+        _suggestion("proposed", None, **german),
+    ]
+    await instance.setup()
+
+    async def shown() -> tuple[str, ...]:
+        todo = instance.state("todo", "todo").entity_id
+        items = await hass.services.async_call(
+            "todo",
+            "get_items",
+            {"entity_id": todo},
+            blocking=True,
+            return_response=True,
+        )
+        [item] = items[todo]["items"]
+        calendar = instance.state("calendar", "tasks_calendar").attributes
+        suggestions = instance.state("sensor", "task_suggestions").attributes
+        return (
+            item["summary"],
+            item["description"].splitlines()[0],
+            calendar["message"].split(" ", 1)[1],
+            calendar["description"].splitlines()[0],
+            suggestions["suggestions"][0]["title"],
+            # Found by the English word in ``name``.
+            instance.state("sensor", "next_watering").state,
+        )
+
+    name, text = "Beet wässern", "Langsam."
+    assert await shown() == (name, text, name, text, name, name)
+    due_today = instance.state("sensor", "tasks_due_today")
+    assert due_today.attributes["summary"] == name
+
+    hass.config.language = "en"
+    await instance.entry.runtime_data.coordinators["tasks"].async_refresh()
+    await hass.async_block_till_done()
+    name, text = "Water the bed", "Slowly."
+    assert await shown() == (name, text, name, text, name, name)

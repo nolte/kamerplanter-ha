@@ -70,8 +70,8 @@ class KamerplanterTodoList(CoordinatorEntity, TodoListEntity):
 
             # Build plain-text description
             desc_parts: list[str] = []
-            if task.get("instruction"):
-                desc_parts.append(task["instruction"])
+            if instruction := task.get("_instruction") or task.get("instruction"):
+                desc_parts.append(instruction)
             if task.get("category"):
                 desc_parts.append(f"Kategorie: {task['category']}")
             if task.get("priority"):

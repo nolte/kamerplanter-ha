@@ -88,6 +88,8 @@ Home Assistant builds entity IDs from the device name and the entity name in you
 **Server:**
 `tasks_due_today`, `tasks_overdue`, `task_suggestions`, `next_watering`
 
+Task names and instructions appear in German if Home Assistant runs in German and Kamerplanter has a German text; care reminders stay English.
+
 ### Binary sensors
 
 | Entity (key) | Description |

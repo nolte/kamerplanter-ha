@@ -163,6 +163,9 @@ Die Sensoren ab „Wachstumsphase" gibt es nur für Standorte mit einem aktiven 
 !!! info "Welche Aufgaben zählen"
     Die Integration liest alle offenen Aufgaben: noch nicht begonnene und bereits gestartete. Vorschläge, die du noch nicht angenommen hast, zählen nicht. Überfällig ist eine Aufgabe ab dem Tag nach ihrem Fälligkeitstag; die Sensoren wechseln beim ersten Abruf dieses Tages.
 
+!!! info "Sprache der Aufgaben"
+    Läuft dein Home Assistant auf Deutsch, erscheinen Namen und Anweisungen der Aufgaben auf Deutsch, sofern Kamerplanter einen deutschen Text hat. Sonst erscheint der Standardtext. Pflegeerinnerungen („watering", „pest_check") haben keinen deutschen Text und bleiben englisch. Nach einem Sprachwechsel ändern sich die Texte beim nächsten Abruf.
+
 !!! info "Aufgabenvorschläge"
     Kamerplanter kann Aufgaben vorschlagen. Sie erscheinen nur im Sensor „Aufgabenvorschläge", nicht in der To-do-Liste, im Kalender, in den anderen Aufgaben-Sensoren oder in der Care-Card. Das Attribut `suggestions` listet bis zu 20 davon auf, die am frühesten fälligen zuerst. Jeder Eintrag hat `task_key`, `title`, `plant_name`, `reason` (auf 200 Zeichen gekürzt) und `due_date` (der Kalendertag). Mit den Services [`accept_task_suggestion`](services.md#kamerplanteraccept_task_suggestion) und [`dismiss_task_suggestion`](services.md#kamerplanterdismiss_task_suggestion) nimmst du sie an oder verwirfst sie.
 
