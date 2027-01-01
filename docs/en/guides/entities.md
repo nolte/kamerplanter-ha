@@ -53,6 +53,13 @@ The integration creates entities for you. You get one set per selected plant, lo
     - `leaf_phase`
     - `short_day_induction`
 
+!!! info "What `current_week` means"
+    `current_week` is the week of the nutrient plan that the dosages apply to. The backend derives it from the current phase, just as in the Kamerplanter web UI. For plans that follow the calendar year, it is the calendar week. If no entry of the plan applies, the attribute is missing and the state is `0`.
+
+    Kamerplanter up to 0.6.1 does not derive the week itself. The integration then counts it from the start of the phase. The integration notices a backend upgrade within a day; reload it if you do not want to wait.
+
+    If the week cannot be read, the channel keeps its last values. At a run or location without earlier values, its state is `unknown`.
+
 !!! info "Where the watering date comes from"
     The integration does not compute the date itself. It takes it from the backend:
 
@@ -75,7 +82,7 @@ The integration creates entities for you. You get one set per selected plant, lo
 | Status | `run_status` | Run status | `active` |
 | Plant Count | `plant_count` | Number of plants in run | `6` |
 | Nutrient Plan | `nutrient_plan` | Run's nutrient plan | `Grow Master` |
-| Phase Timeline | `phase_timeline` | Run phase progression | Attributes per phase |
+| Phase Timeline | `phase_timeline` | Phase most plants of the run are in, with the phase progression | Attributes per phase |
 | Next Phase | `next_phase` | Next phase | `flowering` |
 | Days Until Watering | `days_until_watering` | Days until the next date in the run's watering schedule. Attributes: `next_watering_date`, `channels` (next date per channel) | `1` |
 | *Name of the channel* | `channel_mix` | Fertilizers in the channel. Attributes: amount per fertilizer (ml/L), `current_week`, `volume_liters` | `3` |
@@ -86,6 +93,12 @@ The integration creates entities for you. You get one set per selected plant, lo
     - `phase_week`
     - `phase_progress_pct`
     - `remaining_days`
+    - `all_phases` (number of plants per phase)
+    - `total_plant_count`
+    - `dominant_phase_count` (plants in the phase shown)
+
+!!! info "When plants are in different phases"
+    The state is the phase most plants of the run are in. Progress and next phase refer to that phase. If its start is not known, the progress is missing. A planned run has no plant counts yet. The same applies to the run shown at a location.
 
 !!! info "Phases are slugs"
     For runs and locations too, the state and the attribute names of the phase progression are phase slugs (`vegetative`), not display names. Home Assistant translates them in the UI.
@@ -101,7 +114,7 @@ The integration creates entities for you. You get one set per selected plant, lo
 | Location Type | `location_type` | Location type | `tent` |
 | Active Runs | `active_runs` | Number of active runs | `1` |
 | Active Plants | `active_plants` | Number of active plants | `4` |
-| Growth Phase | `phase` | Active run phase | `vegetative` |
+| Growth Phase | `phase` | Phase most plants of the active run are in. Attributes: `all_phases`, `total_plant_count`, `dominant_phase_count` | `vegetative` |
 | Days in Phase | `days_in_phase` | Days in current phase | `21` |
 | Nutrient Plan | `nutrient_plan` | Run's nutrient plan | `Veg Standard` |
 | Next Phase | `next_phase` | Next phase | `flowering` |

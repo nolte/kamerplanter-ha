@@ -502,6 +502,30 @@ async def test_fill_tank_request(hass, data, sent) -> None:
     ]
 
 
+@pytest.mark.parametrize("unread", [True, False])
+async def test_fill_tank_needs_known_dosages(hass, unread) -> None:
+    """Unread dosages are not "no fertilizer"; a plan without an entry is."""
+    request = await _setup_http(hass)
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    run = {"key": "r1", "_current_phase_entries": []}
+    if unread:
+        run["_phase_entry_unread"] = True
+    # The tank of _setup_http names no location.
+    entry.runtime_data.coordinators["locations"].data = [
+        {"key": None, "_key": None, "_primary_run": run}
+    ]
+
+    if not unread:
+        await _call(hass, SERVICE_FILL_TANK, {"tank_key": "t1"})
+        assert _posts(request)[0][2]["fertilizers_used"] == []
+        return
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(hass, SERVICE_FILL_TANK, {"tank_key": "t1"})
+    assert err.value.translation_key == "fill_tank_dosages_unread"
+    assert err.value.translation_placeholders == {"tank": "t1"}
+    assert _posts(request) == []
+
+
 async def test_fill_tank_adjustment_without_target(hass) -> None:
     """The backend answers this with HTTP 500, so it must not be asked."""
     request = await _setup_http(hass)

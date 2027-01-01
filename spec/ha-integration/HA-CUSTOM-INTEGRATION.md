@@ -591,7 +591,7 @@ blattpflege:
     Plagron Pure Zym: 0.1
 ```
 
-**Datenquelle:** `GET /api/v1/t/{slug}/plant-instances/{key}/active-channels?current_week=N` (neuer Backend-Endpoint). Der Plant-Coordinator uebergibt als `current_week` die Woche des Naehrstoffplans, wie sie die Backend-Engine liest: `week_start` des Plan-Eintrags der aktuellen Phase plus die seit `current_phase_started_at` vergangenen Wochen. Enthaelt der Plan keinen Eintrag fuer die Phase, bleiben die Wochen seit `planted_on`. Der Endpoint wird bei jedem Poll-Zyklus (300s) abgerufen.
+**Datenquelle:** `GET /api/v1/t/{slug}/plant-instances/{key}/active-channels` (neuer Backend-Endpoint). Die Plan-Woche leitet das Backend ab: verankert an der Phase, bei `calendar_year`-Eintraegen an der Kalenderwoche. Der Plant-Coordinator sendet deshalb kein `current_week` und uebernimmt Woche und Phasen-Eintrag aus der Antwort von `current-dosages`. Nur Backends bis 0.6.1 verlangen den Parameter; fuer sie rechnet der Coordinator selbst: `week_start` des Plan-Eintrags der aktuellen Phase plus die seit `current_phase_started_at` vergangenen Wochen, ersatzweise die Wochen seit `planted_on`. Der Endpoint wird bei jedem Poll-Zyklus (300s) abgerufen.
 
 ### Sensor: Channel Mix (Dosierungen pro Kanal)
 
@@ -609,7 +609,7 @@ Pro aktivem Ausbringkanal wird ein separater `{channel_slug}_mix`-Sensor erstell
 | `channel_id` | `str` | ID des Ausbringkanals |
 | `{Produktname} (ml/L)` | `float` | Dosierung pro Produkt in ml pro Liter |
 | `volume_liters` | `float` | Kanalvolumen aus dem Plan (nur wenn der Plan eines definiert) |
-| `current_week` | `int` | Plan-Woche, fuer die die Dosierungen gelten (nur wenn der Plan die Phase enthaelt) |
+| `current_week` | `int` | Plan-Woche laut Backend, fuer die die Dosierungen gelten; bei `calendar_year`-Eintraegen die Kalenderwoche. Fehlt, wenn kein Plan-Eintrag gilt |
 
 **Beispiel-Attribute:**
 
@@ -696,19 +696,19 @@ Erstellt ein Tank-Fill-Event mit automatischer Dosierungsaufloesung aus dem Naeh
 | `measured_ph` | `float` | Nein | Gemessener pH-Wert nach Mischen |
 | `notes` | `str` | Nein | Optionale Bemerkungen |
 
-**Dosierungsaufloesung:** Sucht im Location-Coordinator den Primary Run, matched Delivery Channels zum Tank (via Name/Volumen im Label) und uebernimmt die Dosierungen.
+**Dosierungsaufloesung:** Sucht im Location-Coordinator den Primary Run, matched Delivery Channels zum Tank (via Name/Volumen im Label) und uebernimmt die Dosierungen. Konnte der Plan-Eintrag nicht gelesen werden, bricht der Service mit `fill_tank_dosages_unread` ab, statt eine leere Duengerliste zu speichern.
 
 ### Backend-Endpoints: Active Channels
 
 Zwei neue API-Endpoints liefern die aktiven Ausbringkanaele fuer Pflanzeninstanzen und Pflanzdurchlaeufe:
 
-**`GET /api/v1/t/{slug}/plant-instances/{key}/active-channels?current_week=N`**
+**`GET /api/v1/t/{slug}/plant-instances/{key}/active-channels`**
 
-Gibt die aktiven Delivery Channels der aktuellen Phase einer Pflanzeninstanz zurueck. `current_week` ist pflicht.
+Gibt die aktiven Delivery Channels der aktuellen Phase einer Pflanzeninstanz zurueck. `current_week` ist optional (bis Backend 0.6.1 pflicht). Ohne den Parameter leitet das Backend die Plan-Woche selbst ab.
 
-**`GET /api/v1/t/{slug}/planting-runs/{key}/active-channels?current_week=N`**
+**`GET /api/v1/t/{slug}/planting-runs/{key}/current-dosages`**
 
-Gibt die aktiven Delivery Channels der dominanten Phase eines Pflanzdurchlaufs zurueck. `current_week` ist optional — wird aus dem Startdatum berechnet wenn nicht angegeben.
+Gibt den Phasen-Eintrag des Naehrstoffplans zurueck, der fuer einen Pflanzdurchlauf gilt (`entry_key`, `plan_week`). Der Run- und der Location-Coordinator waehlen damit den Eintrag aus `_phase_entries`. Bis Backend 0.6.1 fehlt die Route; dann gilt die lokale Rechnung aus dem Phasenverlauf. Gilt kein Eintrag, antwortet das Backend mit `message` und `reason` (`no_plan`, `no_matching_entry`).
 
 **Response-Format (ActiveChannelResponse):**
 

@@ -44,6 +44,9 @@ data:
 !!! info "Korrektur braucht einen Zielwert"
     Bei `fill_type: adjustment` musst du `target_ec_ms` oder `target_ph` angeben. Ohne Zielwert bricht der Service mit einer Fehlermeldung ab.
 
+!!! info "Wenn die Dosierungen unbekannt sind"
+    Konnte die Integration die aktuellen Dosierungen des Runs am Standort nicht lesen, bricht der Service mit einer Fehlermeldung ab. Er erfasst dann keine Befüllung.
+
 ---
 
 ## `kamerplanter.water_channel`

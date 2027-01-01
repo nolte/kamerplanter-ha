@@ -108,6 +108,13 @@ class KamerplanterNotFoundError(KamerplanterConnectionError):
     """
 
 
+class KamerplanterUnknownRouteError(KamerplanterNotFoundError):
+    """The backend has no such route, so it is older than the one asked for.
+
+    Unlike a missing record, which the backend reports with its own error body.
+    """
+
+
 class KamerplanterPermissionError(KamerplanterConnectionError):
     """The credentials are valid, but the backend refuses the request (HTTP 403).
 
@@ -166,6 +173,11 @@ async def _error_body(resp: ClientResponse) -> dict[str, Any]:
 async def _error_message(resp: ClientResponse) -> str:
     """Return the ``message`` of a backend error body, or an empty string."""
     return str((await _error_body(resp)).get("message") or "")
+
+
+def _week_params(current_week: int | None) -> dict[str, int] | None:
+    """Return the query of a dosage route; no week lets the backend derive it."""
+    return None if current_week is None else {"current_week": current_week}
 
 
 @dataclass
@@ -238,6 +250,9 @@ class KamerplanterApi:
                         f"Kamerplanter refused access (HTTP 403) at {url}: {message}"
                     )
                 if resp.status == 404:
+                    # The web framework's own answer to a path nothing serves.
+                    if (await _error_body(resp)).get("detail") == "Not Found":
+                        raise KamerplanterUnknownRouteError(f"No such route: {url}")
                     raise KamerplanterNotFoundError(f"Not found: {url}")
                 if resp.status == 422:
                     body = await _error_body(resp)
@@ -505,46 +520,41 @@ class KamerplanterApi:
             return None
 
     async def async_get_plant_current_dosages(
-        self, plant_key: str, current_week: int
-    ) -> dict[str, Any] | None:
-        """Fetch current dosages for a plant instance."""
-        try:
-            result = await self._request(
-                "GET",
-                f"{self._tenant_prefix}/plant-instances/{plant_key}/current-dosages",
-                params={"current_week": current_week},
-            )
-            if result and "message" not in result:
-                return result
-            return None
-        except KamerplanterApiError:
-            return None
+        self, plant_key: str, current_week: int | None = None
+    ) -> dict[str, Any]:
+        """Fetch the plan phase entry that applies to a plant, with its dosages.
+
+        Without ``current_week`` the backend derives the plan week itself; a week
+        sent overrides that. Backends up to 0.6.1 require it (HTTP 422). The
+        answer carries ``message`` instead of an entry when none applies.
+        """
+        return await self._request(
+            "GET",
+            f"{self._tenant_prefix}/plant-instances/{plant_key}/current-dosages",
+            params=_week_params(current_week),
+        )
+
+    async def async_get_run_current_dosages(self, run_key: str) -> dict[str, Any]:
+        """Fetch the plan phase entry that applies to a planting run.
+
+        Backends up to 0.6.1 do not have this route.
+        """
+        return await self._request(
+            "GET", f"{self._tenant_prefix}/planting-runs/{run_key}/current-dosages"
+        )
 
     async def async_get_plant_active_channels(
-        self, plant_key: str, current_week: int
+        self, plant_key: str, current_week: int | None = None
     ) -> list[dict[str, Any]]:
-        """Fetch active delivery channels for a plant instance."""
+        """Fetch active delivery channels for a plant instance.
+
+        ``current_week`` as for ``async_get_plant_current_dosages``.
+        """
         try:
             return await self._request(
                 "GET",
                 f"{self._tenant_prefix}/plant-instances/{plant_key}/active-channels",
-                params={"current_week": current_week},
-            )
-        except KamerplanterApiError:
-            return []
-
-    async def async_get_run_active_channels(
-        self, run_key: str, current_week: int | None = None
-    ) -> list[dict[str, Any]]:
-        """Fetch active delivery channels for a planting run."""
-        try:
-            params: dict[str, Any] = {}
-            if current_week is not None:
-                params["current_week"] = current_week
-            return await self._request(
-                "GET",
-                f"{self._tenant_prefix}/planting-runs/{run_key}/active-channels",
-                params=params or None,
+                params=_week_params(current_week),
             )
         except KamerplanterApiError:
             return []

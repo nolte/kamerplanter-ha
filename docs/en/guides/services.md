@@ -44,6 +44,9 @@ data:
 !!! info "An adjustment needs a target"
     With `fill_type: adjustment` you must pass `target_ec_ms` or `target_ph`. Without a target the service fails with an error message.
 
+!!! info "If the dosages are unknown"
+    If the integration could not read the current dosages of the location's run, the service fails with an error message. It then records no fill.
+
 ---
 
 ## `kamerplanter.water_channel`

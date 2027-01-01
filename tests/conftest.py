@@ -85,7 +85,9 @@ def mock_api():
         )
         api.async_get_run_nutrient_plan = AsyncMock(return_value=None)
         api.async_get_run_phase_timeline = AsyncMock(return_value=[])
-        api.async_get_run_active_channels = AsyncMock(return_value=[])
+        api.async_get_run_current_dosages = AsyncMock(
+            return_value={"message": "none", "reason": "no_plan"}
+        )
         api.async_get_runs_by_location = AsyncMock(return_value=[])
         api.async_get_tank_latest_fill = AsyncMock(return_value=None)
         api.async_get_tank_sensors = AsyncMock(return_value=[])

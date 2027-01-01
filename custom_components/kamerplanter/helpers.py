@@ -219,6 +219,69 @@ def phase_names_match(a: str | None, b: str | None) -> bool:
     return (a or "").strip().lower() == (b or "").strip().lower()
 
 
+def dominant_phase(run: Mapping[str, Any]) -> str | None:
+    """Return the phase most plants of a run are in, as the backend counts it.
+
+    ``None`` for a planned run, which has no summary, and without plants.
+    """
+    return (run.get("phase_summary") or {}).get("dominant_phase")
+
+
+def run_timeline_rows(
+    run: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], int | None]:
+    """Return the phase rows of a run's timeline and the index of the current one.
+
+    The backend builds the timeline from one plant per species, which may be in
+    another phase than most plants. The row of the dominant phase is then the
+    current one: the rows before it count as completed, those after it as
+    projected. ``None`` when no row is current or the timeline lacks the
+    dominant phase.
+    """
+    rows: list[dict[str, Any]] = []
+    species_of: list[int] = []
+    for number, species in enumerate(run.get("_timeline") or []):
+        for row in species.get("phases", []):
+            rows.append(row)
+            species_of.append(number)
+
+    phase = dominant_phase(run)
+    candidates = [
+        i
+        for i, row in enumerate(rows)
+        if (phase_names_match(row.get("phase_name"), phase) if phase else True)
+    ]
+    current = next((i for i in candidates if rows[i].get("status") == "current"), None)
+    if current is not None or not phase or not candidates:
+        return rows, current
+
+    # Prefer a species whose plant was in the phase: its row has a start date.
+    current = next(
+        (i for i in candidates if rows[i].get("actual_entered_at")), candidates[0]
+    )
+    for i, row in enumerate(rows):
+        if species_of[i] != species_of[current]:
+            continue
+        if i < current:
+            rows[i] = {**row, "status": "completed", "projected_start": None}
+        elif i == current:
+            rows[i] = {
+                **row,
+                "status": "current",
+                "actual_duration_days": None,
+                "projected_start": None,
+            }
+        else:
+            # Dates only the faster plant has reached.
+            rows[i] = {
+                **row,
+                "status": "projected",
+                "actual_entered_at": None,
+                "actual_duration_days": None,
+            }
+    return rows, current
+
+
 def phase_entry_weeks(entry: Mapping[str, Any]) -> int:
     """Return the length of a plan phase entry in weeks; 0 when it has no range.
 

@@ -531,6 +531,9 @@
     "adjustment_target_required": {
       "message": "An adjustment needs a target EC or a target pH."
     },
+    "fill_tank_dosages_unread": {
+      "message": "The tank fill of {tank} was not recorded: the current dosages could not be read from Kamerplanter. Try again later."
+    },
     "fill_tank_failed": {
       "message": "Failed to fill tank {tank}: {error}"
     },

@@ -18,7 +18,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .coordinator import (
@@ -38,6 +37,7 @@ from .entity import (
     tank_device_info,
 )
 from .helpers import (
+    dominant_phase,
     find_watering_task,
     plant_run_watering_date,
     run_schedule_next_dates,
@@ -47,6 +47,7 @@ from .helpers import (
     phase_names_match,
     plant_display_name,
     resolve_plan_volume,
+    run_timeline_rows,
     watering_deferral_attributes,
 )
 
@@ -586,10 +587,6 @@ class PlantChannelSensor(KpSensorBase):
         self._attr_native_value = len(dosages)
         self._attr_extra_state_attributes = attrs
 
-    async def async_added_to_hass(self) -> None:
-        """Skip string-based restore — coordinator data takes precedence."""
-        await CoordinatorEntity.async_added_to_hass(self)
-
     @callback
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
@@ -944,10 +941,6 @@ class PlantPhaseTimelineSensor(KpSensorBase):
                 max_week = we
         return max_week * 7 if max_week > 0 else None
 
-    async def async_added_to_hass(self) -> None:
-        """Skip string-based restore for timeline sensor."""
-        await CoordinatorEntity.async_added_to_hass(self)
-
     @callback
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
@@ -979,9 +972,6 @@ class PlantNextPhaseSensor(KpSensorBase):
             plant, plant.get("current_phase")
         )
         self._attr_native_value = info["name"] if info else None
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -1061,72 +1051,23 @@ class RunPhaseTimelineSensor(KpSensorBase):
         super().__init__(coordinator, entry, key, "phase_timeline", dev)
         resource = self._find_resource()
         if resource:
-            self._update_from_timeline(resource.get("_timeline", []), resource)
+            self._update_from_run(resource)
 
-    def _update_from_timeline(
-        self,
-        timeline: list[dict[str, Any]],
-        run: dict[str, Any] | None = None,
-    ) -> None:
-        phases = self._extract_phases(timeline)
-        current = next((p["phase"] for p in phases if p["status"] == "current"), None)
+    def _update_from_run(self, run: dict[str, Any]) -> None:
+        current = _run_phase(run)
         if not current:
             # Fall back to last completed phase
+            phases, _ = _run_phases(run)
             completed = [p["phase"] for p in phases if p["status"] == "completed"]
             current = completed[-1] if completed else None
         self._attr_native_value = current or "unknown"
-        attrs: dict[str, Any] = {
-            p["phase"]: {
-                "status": p["status"],
-                "started": p["started"],
-                "date": p.get("date"),
-                "days": p["days"],
-            }
-            for p in phases
-        }
-        if run:
-            _enrich_phase_progress(attrs, run)
-        self._attr_extra_state_attributes = attrs
-
-    @staticmethod
-    def _extract_phases(timeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        phases: list[dict[str, Any]] = []
-        for species in timeline:
-            for p in species.get("phases", []):
-                started = p.get("actual_entered_at")
-                days = p.get("actual_duration_days")
-                if days is None and started:
-                    entered = datetime.fromisoformat(started)
-                    if entered.tzinfo is None:
-                        entered = entered.replace(tzinfo=timezone.utc)
-                    days = (datetime.now(tz=timezone.utc) - entered).days
-                # Determine display date: actual start or projected start
-                proj_start = p.get("projected_start")
-                display_date = started[:10] if started else None
-                if not display_date and proj_start:
-                    ds = str(proj_start)
-                    display_date = ds[:10] if len(ds) >= 10 else ds
-                phases.append(
-                    {
-                        # The slug, as on a plant; labels are up to the frontend.
-                        "phase": p.get("phase_name") or p.get("display_name") or "?",
-                        "status": p.get("status", "unknown"),
-                        "started": started[:10] if started else None,
-                        "date": display_date,
-                        "days": days,
-                    }
-                )
-        return phases
-
-    async def async_added_to_hass(self) -> None:
-        """Skip string-based restore for timeline sensor."""
-        await CoordinatorEntity.async_added_to_hass(self)
+        self._attr_extra_state_attributes = _run_timeline_attributes(run)
 
     @callback
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
         if resource:
-            self._update_from_timeline(resource.get("_timeline", []), resource)
+            self._update_from_run(resource)
         self.async_write_ha_state()
 
 
@@ -1141,27 +1082,13 @@ class RunNextPhaseSensor(KpSensorBase):
         super().__init__(coordinator, entry, key, "next_phase", dev)
         resource = self._find_resource()
         if resource:
-            self._update_from_timeline(resource.get("_timeline", []))
-
-    def _update_from_timeline(self, timeline: list[dict[str, Any]]) -> None:
-        phases = RunPhaseTimelineSensor._extract_phases(timeline)
-        found_current = False
-        for p in phases:
-            if found_current:
-                self._attr_native_value = p["phase"]
-                return
-            if p["status"] == "current":
-                found_current = True
-        self._attr_native_value = None
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
+            self._attr_native_value = _run_next_phase(resource)
 
     @callback
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
         if resource:
-            self._update_from_timeline(resource.get("_timeline", []))
+            self._attr_native_value = _run_next_phase(resource)
         self.async_write_ha_state()
 
 
@@ -1236,10 +1163,6 @@ class RunChannelSensor(KpSensorBase):
             attrs["volume_liters"] = volume_liters
         self._attr_extra_state_attributes = attrs
 
-    async def async_added_to_hass(self) -> None:
-        """Skip string-based restore — coordinator data takes precedence."""
-        await CoordinatorEntity.async_added_to_hass(self)
-
     @callback
     def _handle_coordinator_update(self) -> None:
         resource = self._find_resource()
@@ -1261,7 +1184,7 @@ class RunChannelSensor(KpSensorBase):
                                 dosages[product] = ml
                         if volume is None:
                             volume = _extract_channel_volume(channel)
-            self._attr_native_value = len(dosages)
+            self._attr_native_value = _channel_state(resource, dosages)
             week = resource.get("_current_week")
             attrs: dict[str, Any] = {
                 f"{name} (ml/L)": val for name, val in dosages.items()
@@ -1274,6 +1197,87 @@ class RunChannelSensor(KpSensorBase):
         self.async_write_ha_state()
 
 
+def _channel_state(run: dict[str, Any], dosages: dict[str, float]) -> int | None:
+    """Return the number of fertilizers; ``None`` while the plan entry is unread."""
+    return None if run.get("_phase_entry_unread") else len(dosages)
+
+
+def _run_phases(run: dict[str, Any]) -> tuple[list[dict[str, Any]], int | None]:
+    """Return a run's phases for display and the index of the current one."""
+    rows, current = run_timeline_rows(run)
+    phases: list[dict[str, Any]] = []
+    for p in rows:
+        started = p.get("actual_entered_at")
+        days = p.get("actual_duration_days")
+        # Only the current phase is still counting.
+        if days is None and started and p.get("status") == "current":
+            entered = datetime.fromisoformat(started)
+            if entered.tzinfo is None:
+                entered = entered.replace(tzinfo=timezone.utc)
+            days = (datetime.now(tz=timezone.utc) - entered).days
+        # Determine display date: actual start or projected start
+        proj_start = p.get("projected_start")
+        display_date = started[:10] if started else None
+        if not display_date and proj_start:
+            ds = str(proj_start)
+            display_date = ds[:10] if len(ds) >= 10 else ds
+        phases.append(
+            {
+                # The slug, as on a plant; labels are up to the frontend.
+                "phase": p.get("phase_name") or p.get("display_name") or "?",
+                "status": p.get("status", "unknown"),
+                "started": started[:10] if started else None,
+                "date": display_date,
+                "days": days,
+            }
+        )
+    return phases, current
+
+
+def _run_phase(run: dict[str, Any]) -> str | None:
+    """Return the phase most plants of a run are in, else the timeline's."""
+    if phase := dominant_phase(run):
+        return phase
+    phases, current = _run_phases(run)
+    return phases[current]["phase"] if current is not None else None
+
+
+def _run_next_phase(run: dict[str, Any]) -> str | None:
+    """Return the phase that follows a run's current one in the timeline."""
+    phases, current = _run_phases(run)
+    following = phases[current + 1 :] if current is not None else []
+    return following[0]["phase"] if following else None
+
+
+def _run_phase_counts(run: dict[str, Any]) -> dict[str, Any]:
+    """Return how a run's plants spread over the phases; empty when unknown."""
+    summary = run.get("phase_summary")
+    if not summary:
+        return {}
+    return {
+        key: summary.get(key)
+        for key in ("all_phases", "total_plant_count", "dominant_phase_count")
+    }
+
+
+def _run_timeline_attributes(run: dict[str, Any]) -> dict[str, Any]:
+    """Return the attributes of a run's timeline: phases, progress and counts."""
+    phases, current = _run_phases(run)
+    # Two species may share a phase name; the current phase keeps its own row.
+    shown = [*phases, phases[current]] if current is not None else phases
+    attrs: dict[str, Any] = {
+        p["phase"]: {
+            "status": p["status"],
+            "started": p["started"],
+            "date": p["date"],
+            "days": p["days"],
+        }
+        for p in shown
+    }
+    _enrich_phase_progress(attrs, run)
+    return attrs | _run_phase_counts(run)
+
+
 def _enrich_phase_progress(attrs: dict[str, Any], run: dict[str, Any]) -> None:
     """Add phase progress attributes from timeline data.
 
@@ -1281,35 +1285,20 @@ def _enrich_phase_progress(attrs: dict[str, Any], run: dict[str, Any]) -> None:
     (typical_duration_days + actual_entered_at) without requiring a NutrientPlan.
     Falls back to NutrientPlan week data if available.
     """
-    timeline = run.get("_timeline", [])
-
-    # Flatten timeline phases
-    all_phases: list[dict[str, Any]] = []
-    for species in timeline:
-        for p in species.get("phases", []):
-            all_phases.append(p)
-
-    # Find current phase — fall back to last completed if none is "current"
-    current_phase = None
-    current_idx = -1
-    last_completed = None
-    last_completed_idx = -1
-    for i, p in enumerate(all_phases):
-        if p.get("status") == "current":
-            current_phase = p
-            current_idx = i
-            break
-        if p.get("status") == "completed":
-            last_completed = p
-            last_completed_idx = i
-
-    if not current_phase:
+    all_phases, current_idx = run_timeline_rows(run)
+    if current_idx is None and (phase := dominant_phase(run)):
+        # The timeline lacks the phase, so it says nothing about its progress.
+        attrs["current_phase_name"] = phase
+        return
+    if current_idx is None:
         # No explicit "current" — use last completed phase (transition not yet recorded)
-        if last_completed:
-            current_phase = last_completed
-            current_idx = last_completed_idx
-        else:
+        completed = [
+            i for i, p in enumerate(all_phases) if p.get("status") == "completed"
+        ]
+        if not completed:
             return
+        current_idx = completed[-1]
+    current_phase = all_phases[current_idx]
 
     phase_name = current_phase.get("phase_name", current_phase.get("display_name", ""))
     entered_str = current_phase.get("actual_entered_at")
@@ -1478,15 +1467,13 @@ class LocationRunPhaseSensor(_LocationSensorBase):
         if resource:
             run = resource.get("_primary_run")
             if run:
-                timeline = run.get("_timeline", [])
-                phases = RunPhaseTimelineSensor._extract_phases(timeline)
-                current = next(
-                    (p["phase"] for p in phases if p["status"] == "current"), None
+                self._attr_native_value = _run_phase(run) or run.get(
+                    "status", "unknown"
                 )
-                self._attr_native_value = current or run.get("status", "unknown")
                 self._attr_extra_state_attributes = {
                     "run_name": run.get("name"),
                     "run_key": run.get("key"),
+                    **_run_phase_counts(run),
                 }
             else:
                 self._attr_native_value = "empty"
@@ -1512,10 +1499,10 @@ class LocationRunDaysInPhaseSensor(_LocationSensorBase):
         if resource:
             run = resource.get("_primary_run")
             if run:
-                timeline = run.get("_timeline", [])
-                phases = RunPhaseTimelineSensor._extract_phases(timeline)
-                current = next((p for p in phases if p["status"] == "current"), None)
-                self._attr_native_value = current["days"] if current else None
+                phases, current = _run_phases(run)
+                self._attr_native_value = (
+                    phases[current]["days"] if current is not None else None
+                )
             else:
                 self._attr_native_value = None
         self.async_write_ha_state()
@@ -1559,22 +1546,8 @@ class LocationRunNextPhaseSensor(_LocationSensorBase):
         resource = self._find_resource()
         if resource:
             run = resource.get("_primary_run")
-            if run:
-                timeline = run.get("_timeline", [])
-                phases = RunPhaseTimelineSensor._extract_phases(timeline)
-                found_current = False
-                for p in phases:
-                    if found_current:
-                        self._attr_native_value = p["phase"]
-                        self.async_write_ha_state()
-                        return
-                    if p["status"] == "current":
-                        found_current = True
-            self._attr_native_value = None
+            self._attr_native_value = _run_next_phase(run) if run else None
         self.async_write_ha_state()
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
 
 
 class LocationRunPhaseTimelineSensor(_LocationSensorBase):
@@ -1593,31 +1566,12 @@ class LocationRunPhaseTimelineSensor(_LocationSensorBase):
         if resource:
             run = resource.get("_primary_run")
             if run:
-                timeline = run.get("_timeline", [])
-                phases = RunPhaseTimelineSensor._extract_phases(timeline)
-                current = next(
-                    (p["phase"] for p in phases if p["status"] == "current"), None
-                )
-                self._attr_native_value = current or "unknown"
-                attrs: dict[str, Any] = {
-                    p["phase"]: {
-                        "status": p["status"],
-                        "started": p["started"],
-                        "date": p.get("date"),
-                        "days": p["days"],
-                    }
-                    for p in phases
-                }
-                # Add phase progress info from nutrient plan entries
-                _enrich_phase_progress(attrs, run)
-                self._attr_extra_state_attributes = attrs
+                self._attr_native_value = _run_phase(run) or "unknown"
+                self._attr_extra_state_attributes = _run_timeline_attributes(run)
             else:
                 self._attr_native_value = "empty"
                 self._attr_extra_state_attributes = {}
         self.async_write_ha_state()
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
 
 
 class LocationChannelSensor(_LocationSensorBase):
@@ -1646,10 +1600,6 @@ class LocationChannelSensor(_LocationSensorBase):
         if volume_liters:
             attrs["volume_liters"] = volume_liters
         self._attr_extra_state_attributes = attrs
-
-    async def async_added_to_hass(self) -> None:
-        """Skip string-based restore — coordinator data takes precedence."""
-        await CoordinatorEntity.async_added_to_hass(self)
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -1680,7 +1630,7 @@ class LocationChannelSensor(_LocationSensorBase):
                                     dosages[product] = ml
                             if volume is None:
                                 volume = _extract_channel_volume(channel, tanks)
-                self._attr_native_value = len(dosages)
+                self._attr_native_value = _channel_state(run, dosages)
                 week = run.get("_current_week")
                 attrs: dict[str, Any] = {
                     f"{name} (ml/L)": val for name, val in dosages.items()
@@ -1738,9 +1688,6 @@ class LocationTankVolumeSensor(_LocationSensorBase):
         else:
             self._attr_native_value = None
         self.async_write_ha_state()
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
 
 
 class LocationTankSensor(_LocationSensorBase):
@@ -1800,9 +1747,6 @@ class LocationTankSensor(_LocationSensorBase):
                     }
                 )
         self.async_write_ha_state()
-
-    async def async_added_to_hass(self) -> None:
-        await CoordinatorEntity.async_added_to_hass(self)
 
 
 # --- Standalone Tank device sensor ---

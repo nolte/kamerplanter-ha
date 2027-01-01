@@ -202,8 +202,8 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 | `run_status` | Aktueller Run-Status | — | — | `run["status"]` |
 | `plant_count` | Anzahl Pflanzen im Run | — | MEASUREMENT | `run["actual_quantity"]` |
 | `nutrient_plan` | Name des Naehrstoffplans | — | — | `run["_nutrient_plan"]["name"]` |
-| `phase_timeline` | Aktuelle Phase als State, Phasen-Historie als Attribute | — | — | `run["_timeline"]` |
-| `next_phase` | Naechste erwartete Phase | — | — | Berechnet aus `_timeline` + `_phase_entries` |
+| `phase_timeline` | Phase der meisten Pflanzen als State; Phasen-Historie, `all_phases`, `total_plant_count` und `dominant_phase_count` als Attribute | — | — | `run["phase_summary"]["dominant_phase"]`, ersatzweise `run["_timeline"]`; Fortschritt aus der Timeline-Zeile dieser Phase |
+| `next_phase` | Naechste erwartete Phase | — | — | Zeile nach der aktuellen Phase in `_timeline` |
 | `days_until_watering` | Tage bis naechste Bewässerung | `d` | MEASUREMENT | `run["_watering_schedule"]` — Giessplan-Vorschau des Backends (90 Tage), naechster Termin ueber alle Kanaele |
 | `channel_mix` (dynamisch) | Mischverhaeltnis pro Duengekanal | — | — | `run["_current_phase_entries"]["delivery_channels"]` — 1 Entity pro Kanal |
 
@@ -218,7 +218,7 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 | `location_type` | Standorttyp | — | — | `loc["location_type_key"]` |
 | `active_runs` | Anzahl aktiver Durchlaeufe | — | MEASUREMENT | `loc["_active_run_count"]` |
 | `active_plants` | Anzahl aktiver Pflanzen | — | MEASUREMENT | `loc["_active_plant_count"]` |
-| `phase` | Phase des Primaer-Runs | — | — | `loc["_primary_run"]["current_phase"]` — nur wenn genau 1 aktiver Run |
+| `phase` | Phase des Primaer-Runs | — | — | `loc["_primary_run"]["phase_summary"]["dominant_phase"]`, ersatzweise `_timeline` — nur wenn genau 1 aktiver Run |
 | `days_in_phase` | Tage in Phase des Primaer-Runs | `d` | MEASUREMENT | Berechnet aus `_primary_run` Timeline |
 | `nutrient_plan` | Naehrstoffplan des Primaer-Runs | — | — | `loc["_primary_run"]["_nutrient_plan"]["name"]` |
 | `next_phase` | Naechste Phase des Primaer-Runs | — | — | `loc["_primary_run"]["_timeline"]` |

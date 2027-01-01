@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -25,6 +25,8 @@ from .api import (
     KamerplanterAuthError,
     KamerplanterConnectionError,
     KamerplanterTenantAccessError,
+    KamerplanterUnknownRouteError,
+    KamerplanterValidationError,
 )
 from .const import (
     CONF_POLL_ALERTS,
@@ -47,12 +49,14 @@ from .const import (
 )
 from .helpers import (
     annotate_tasks_with_names,
+    dominant_phase,
     drop_duplicate_care_tasks,
     normalize_tasks,
     parse_backend_datetime,
     phase_entry_for_week,
     phase_names_match,
     plant_display_name,
+    run_timeline_rows,
 )
 
 # Pest pressure levels that trigger an IPM alert event.
@@ -61,6 +65,9 @@ IPM_ALERT_LEVELS: frozenset[str] = frozenset({"high", "critical"})
 # Care history rows read per plant: enough to look past a run of snoozed or
 # skipped reminders for the last real watering.
 _CARE_HISTORY_LIMIT = 10
+
+# How long a backend that cannot derive the plan week is not asked for it again.
+_PLAN_WEEK_RETRY = timedelta(days=1)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -178,23 +185,19 @@ def _calc_current_week(started_at_iso: str | None) -> int:
 
 
 def _calc_plan_week(
-    plan: dict[str, Any] | None,
     entries: list[dict[str, Any]],
     phase_name: str | None,
     phase_started_at: str | None,
 ) -> int | None:
     """Return the plan week (1 = first week of the plan) of a plant or run.
 
+    Only for backends that do not derive it themselves (up to 0.6.1).
+
     The first week of the current phase in the plan plus the weeks spent in that
     phase; an unknown phase start counts as the first week of the phase. A phase
     that runs longer than planned moves on into the following weeks of the plan.
     ``None`` when the plan has no entry for the phase.
-
-    Seasonal plans (``cycle_restart_from_sequence`` set) are keyed to calendar
-    weeks (W1 = January, W14 = April), so the ISO week applies there.
     """
-    if plan and plan.get("cycle_restart_from_sequence") is not None:
-        return date.today().isocalendar().week
     if not phase_name:
         return None
     for entry in sorted(entries, key=lambda e: e.get("sequence_order", 0)):
@@ -204,33 +207,45 @@ def _calc_plan_week(
     return None
 
 
-def _current_timeline_phase(
-    timeline: list[dict[str, Any]],
-) -> tuple[str | None, str | None]:
-    """Return name and start of the current phase of a run's phase timeline."""
-    for species in timeline:
-        for phase in species.get("phases", []):
-            if phase.get("status") == "current" and phase.get("phase_name"):
-                return phase["phase_name"], phase.get("actual_entered_at")
-    return None, None
+def _apply_local_plant_week(plant: dict[str, Any], plan: dict[str, Any]) -> int:
+    """Return the week to ask an old backend for, and set it if it is a plan week.
+
+    The week is the week of the plan, which the backend matches against the phase
+    entries. A phase the plan does not contain leaves only the weeks since
+    planting, which are no plan week and therefore not shown as one.
+    """
+    week = _calc_plan_week(
+        plan.get("phase_entries", []),
+        plant.get("current_phase"),
+        plant.get("current_phase_started_at"),
+    )
+    if week is None:
+        return _calc_current_week(plant.get("planted_on"))
+    plant["_current_week"] = week
+    return week
 
 
-def _apply_run_plan_week(run: dict[str, Any]) -> int | None:
-    """Set the plan week and its phase entry on a run with plan and timeline.
+def _current_run_phase(run: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Return name and start of the phase a run is in."""
+    rows, current = run_timeline_rows(run)
+    if current is None:
+        return dominant_phase(run), None
+    return rows[current].get("phase_name"), rows[current].get("actual_entered_at")
+
+
+def _apply_local_run_plan_week(run: dict[str, Any]) -> None:
+    """Set the plan week and its phase entry on a run from its phase timeline.
 
     Without a known plan week both stay unset. A week no entry covers keeps
     showing the last entry of the plan.
     """
     entries = run.get("_phase_entries", [])
-    phase_name, entered_at = _current_timeline_phase(run["_timeline"])
-    week = _calc_plan_week(
-        run["_nutrient_plan"], entries, phase_name if entered_at else None, entered_at
-    )
+    phase_name, entered_at = _current_run_phase(run)
+    week = _calc_plan_week(entries, phase_name, entered_at)
     if week is not None:
         entry = phase_entry_for_week(entries, week, phase_name)
         run["_current_week"] = week
         run["_current_phase_entries"] = [entry] if entry else entries[-1:]
-    return week
 
 
 def tenant_access_issue_id(entry_id: str) -> str:
@@ -254,6 +269,17 @@ class KamerplanterCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
     api: KamerplanterApi
     data_complete: bool = True
 
+    # Until when the plan week is computed here, set once the backend proved too
+    # old to derive it, so that it is not asked in vain on every update. A backend
+    # upgrade is noticed when this expires, or earlier by a failed update.
+    _local_plan_week_until: datetime | None = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize the coordinator."""
+        super().__init__(*args, **kwargs)
+        # Plants and runs whose dosages could not be read, to log it only once.
+        self._dosages_unread: set[str] = set()
+
     @contextmanager
     def _backend_errors(self) -> Iterator[None]:
         """Translate API errors of an update into what Home Assistant expects.
@@ -264,10 +290,12 @@ class KamerplanterCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         try:
             yield
         except TimeoutError as err:
+            self._local_plan_week_until = None
             raise UpdateFailed("API request timed out") from err
         except KamerplanterAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except KamerplanterConnectionError as err:
+            self._local_plan_week_until = None
             if isinstance(err, KamerplanterTenantAccessError):
                 self._raise_tenant_access_issue()
             raise UpdateFailed(str(err)) from err
@@ -288,6 +316,105 @@ class KamerplanterCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 "tenant": str(self.config_entry.data.get(CONF_TENANT_SLUG, ""))
             },
         )
+
+    async def _async_read_dosages(
+        self, key: str, read: Callable[[], Awaitable[dict[str, Any]]]
+    ) -> dict[str, Any]:
+        """Read a current-dosages answer; log a failure once and raise it."""
+        try:
+            answer = await read()
+            # ``None`` is an unfollowed redirect or a non-JSON body.
+            if not isinstance(answer, dict):
+                raise KamerplanterConnectionError("Unexpected current-dosages answer")
+        except (KamerplanterUnknownRouteError, KamerplanterValidationError):
+            raise
+        except KamerplanterApiError as err:
+            if key not in self._dosages_unread:
+                self._dosages_unread.add(key)
+                _LOGGER.warning(
+                    "Could not read the current dosages of %s: %s", key, err
+                )
+            raise
+        self._dosages_unread.discard(key)
+        return answer
+
+    async def _async_server_dosages(
+        self, key: str, read: Callable[[], Awaitable[dict[str, Any]]]
+    ) -> dict[str, Any] | None:
+        """Ask the backend which plan week and phase entry apply to a plant or run.
+
+        ``None`` only when the backend is too old to derive the week, which is
+        the one case for the local computation: it requires the week (HTTP 422),
+        lacks the route, or answers without ``plan_week``. Empty when no entry
+        applies. A failed read raises.
+        """
+        now = dt_util.utcnow()
+        if self._local_plan_week_until and now < self._local_plan_week_until:
+            return None
+        try:
+            answer = await self._async_read_dosages(key, read)
+        except (KamerplanterUnknownRouteError, KamerplanterValidationError):
+            answer = {}
+        if "plan_week" in answer or "reason" in answer:
+            self._local_plan_week_until = None
+            return answer if "plan_week" in answer else {}
+        self._local_plan_week_until = now + _PLAN_WEEK_RETRY
+        return None
+
+    def _plan_followers(self) -> list[dict[str, Any]]:
+        """Return the plants or runs of the previous update."""
+        return self.data or []
+
+    def _keep_previous(self, resource: dict[str, Any], *fields: str) -> bool:
+        """Carry fields over from the previous update after a failed read.
+
+        Only while the plant or run follows the same plan. ``False`` when the
+        first field was not known before either.
+        """
+        plan_key = resource["_nutrient_plan"].get("key")
+        for previous in self._plan_followers():
+            if (
+                previous.get("key") == resource["key"]
+                and (previous.get("_nutrient_plan") or {}).get("key") == plan_key
+            ):
+                resource.update({n: previous[n] for n in fields if n in previous})
+                return fields[0] in previous and "_phase_entry_unread" not in previous
+        return False
+
+    async def _async_apply_run_plan_week(self, run: dict[str, Any]) -> None:
+        """Set the plan week and its phase entry on a run that follows a plan.
+
+        When they cannot be read, the previous ones stay; without previous ones
+        ``_phase_entry_unread`` tells this from a plan without a matching entry.
+        """
+        if not run["_nutrient_plan"]:
+            return
+        key = run["key"]
+        # Set even without an entry: unset means "any entry of the plan".
+        run["_current_phase_entries"] = []
+        try:
+            answer = await self._async_server_dosages(
+                key, lambda: self.api.async_get_run_current_dosages(key)
+            )
+        except KamerplanterApiError:
+            answer = {"entry_key": None}
+        if answer is None:
+            del run["_current_phase_entries"]
+            _apply_local_run_plan_week(run)
+            return
+        if not answer:
+            return
+        # The entries are a read of their own, which may have failed as well.
+        entries = [
+            entry
+            for entry in run.get("_phase_entries", [])
+            if answer["entry_key"] and entry.get("key") == answer["entry_key"]
+        ]
+        if entries:
+            run["_current_phase_entries"] = entries
+            run["_current_week"] = answer["plan_week"]
+        elif not self._keep_previous(run, "_current_phase_entries", "_current_week"):
+            run["_phase_entry_unread"] = True
 
     async def _async_load_fertilizer_names(self) -> dict[str, str]:
         """Return fertilizer names by key; empty when they cannot be read."""
@@ -362,29 +489,29 @@ class KamerplanterPlantCoordinator(KamerplanterCoordinator):
         except Exception:  # noqa: BLE001
             plant["_nutrient_plan"] = None
 
-        # Current dosages (only if plan present)
-        # The backend matches the week against the phase entries, so it is the week
-        # of the plan. A phase the plan does not contain leaves only the weeks
-        # since planting, which the backend counts for a run as well.
+        # Current dosages (only if plan present). The backend derives the plan week.
         plan = plant.get("_nutrient_plan")
         if plan:
-            week = _calc_plan_week(
-                plan,
-                plan.get("phase_entries", []),
-                plant.get("current_phase"),
-                plant.get("current_phase_started_at"),
-            )
-            # Only a real plan week is shown, as on a run; the fallback is not one.
-            if week is not None:
-                plant["_current_week"] = week
-            else:
-                week = _calc_current_week(plant.get("planted_on"))
+            week: int | None = None
+            plant["_current_dosages"] = None
             try:
-                plant[
-                    "_current_dosages"
-                ] = await self.api.async_get_plant_current_dosages(key, week)
-            except Exception:  # noqa: BLE001
-                plant["_current_dosages"] = None
+                dosages = await self._async_server_dosages(
+                    key, lambda: self.api.async_get_plant_current_dosages(key)
+                )
+                if dosages is None:
+                    week = _apply_local_plant_week(plant, plan)
+                    dosages = await self._async_read_dosages(
+                        key, lambda: self.api.async_get_plant_current_dosages(key, week)
+                    )
+                    if "plan_week" in dosages:
+                        # Upgraded meanwhile: let the next update ask for the week.
+                        self._local_plan_week_until = None
+                elif dosages:
+                    plant["_current_week"] = dosages["plan_week"]
+                if dosages and "message" not in dosages:
+                    plant["_current_dosages"] = dosages
+            except KamerplanterApiError:
+                self._keep_previous(plant, "_current_dosages", "_current_week")
             try:
                 plant[
                     "_active_channels"
@@ -448,6 +575,10 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
         self._fert_lookup: dict[str, str] = {}
         # ``None`` until the tanks were read, so "not read" is not "no tanks".
         self._all_tanks: list[dict[str, Any]] | None = None
+
+    def _plan_followers(self) -> list[dict[str, Any]]:
+        """Return the primary runs of the previous update."""
+        return [loc["_primary_run"] for loc in self.data or [] if "_primary_run" in loc]
 
     async def _async_setup(self) -> None:
         """Pre-load fertilizer names and tank list (rarely change)."""
@@ -551,7 +682,7 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                             primary["_phase_entries"] = entries
                         timeline = await self.api.async_get_run_phase_timeline(run_key)
                         primary["_timeline"] = timeline
-                        _apply_run_plan_week(primary)
+                        await self._async_apply_run_plan_week(primary)
                         loc["_primary_run"] = primary
 
                 # Expose every HA-published tank as a standalone device, decoupled
@@ -684,7 +815,7 @@ class KamerplanterRunCoordinator(KamerplanterCoordinator):
                 return runs
 
     async def _enrich_run(self, run: dict[str, Any]) -> None:
-        """Enrich a single planting run with plan, timeline, channels, schedule."""
+        """Enrich a single planting run with plan, timeline, plan week, schedule."""
         if run.get("status") in ("completed", "cancelled"):
             return
         key = run.get("key")
@@ -711,12 +842,7 @@ class KamerplanterRunCoordinator(KamerplanterCoordinator):
             run["_phase_entries"] = entries
         timeline = await self.api.async_get_run_phase_timeline(key)
         run["_timeline"] = timeline
-        eff_week = _apply_run_plan_week(run)
-        try:
-            channels = await self.api.async_get_run_active_channels(key, eff_week)
-            run["_active_channels"] = channels
-        except Exception:  # noqa: BLE001
-            run["_active_channels"] = []
+        await self._async_apply_run_plan_week(run)
 
         # Watering schedule (next watering dates)
         try:
