@@ -548,6 +548,19 @@ async def test_run_without_phase_start_is_in_the_first_week_of_the_phase(
     assert [e["key"] for e in run["_current_phase_entries"]] == ["e2"]
 
 
+async def test_old_backend_counts_from_the_dominant_phase(hass: HomeAssistant) -> None:
+    """The phase the run's sensor shows, not the one of the timeline's plant."""
+    backend = _run_backend(PLAN, "seedling", _days_ago(14))
+    backend.rows["planting-runs"][0]["phase_summary"] = {"dominant_phase": "flowering"}
+
+    [run] = await KamerplanterRunCoordinator(
+        hass, _entry(), _api(backend)
+    )._async_update_data()
+
+    assert run["_current_week"] == 9
+    assert [e["key"] for e in run["_current_phase_entries"]] == ["e4"]
+
+
 async def test_run_takes_week_and_entry_from_the_backend(hass: HomeAssistant) -> None:
     backend = _run_backend(PLAN, "vegetative", _days_ago(28))
     backend.answers["planting-runs/r1/current-dosages"] = (

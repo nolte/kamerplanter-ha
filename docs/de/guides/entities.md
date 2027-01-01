@@ -80,7 +80,7 @@ Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewäh
 | Status | `run_status` | Run-Status | `active` |
 | Pflanzenanzahl | `plant_count` | Anzahl Pflanzen im Run | `6` |
 | Naehrstoffplan | `nutrient_plan` | Nährplan des Runs | `Grow Master` |
-| Phasen-Zeitstrahl | `phase_timeline` | Phasenverlauf des Runs | Attribute pro Phase |
+| Phasen-Zeitstrahl | `phase_timeline` | Phase der meisten Pflanzen des Runs, mit Phasenverlauf | Attribute pro Phase |
 | Naechste Phase | `next_phase` | Nächste Phase | `flowering` |
 | Tage bis Giessen | `days_until_watering` | Tage bis zum nächsten Termin im Gießplan des Runs. Attribute: `next_watering_date`, `channels` (nächster Termin pro Kanal) | `1` |
 | *Name des Kanals* | `channel_mix` | Dünger im Kanal. Attribute: Menge pro Dünger (ml/L), `current_week`, `volume_liters` | `3` |
@@ -91,6 +91,12 @@ Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewäh
     - `phase_week`
     - `phase_progress_pct`
     - `remaining_days`
+    - `all_phases` (Anzahl Pflanzen pro Phase)
+    - `total_plant_count`
+    - `dominant_phase_count` (Pflanzen in der angezeigten Phase)
+
+!!! info "Wenn Pflanzen in verschiedenen Phasen sind"
+    Der Zustand ist die Phase, in der die meisten Pflanzen des Runs sind. Fortschritt und nächste Phase beziehen sich auf diese Phase. Ist ihr Beginn nicht bekannt, fehlt der Fortschritt. Ein geplanter Run hat noch keine Pflanzenzahlen. Dasselbe gilt für den Run, den ein Standort anzeigt.
 
 !!! info "Phasen sind Slugs"
     Auch bei Runs und Standorten sind der Zustand und die Attribut-Namen des Phasenverlaufs Phasen-Slugs (`vegetative`), keine Anzeigenamen. Home Assistant übersetzt sie in der Oberfläche.
@@ -106,7 +112,7 @@ Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewäh
 | Standorttyp | `location_type` | Standorttyp | `tent` |
 | Aktive Durchlaeufe | `active_runs` | Anzahl aktiver Runs | `1` |
 | Aktive Pflanzen | `active_plants` | Anzahl aktiver Pflanzen | `4` |
-| Wachstumsphase | `phase` | Phase des aktiven Runs | `vegetative` |
+| Wachstumsphase | `phase` | Phase der meisten Pflanzen des aktiven Runs. Attribute: `all_phases`, `total_plant_count`, `dominant_phase_count` | `vegetative` |
 | Tage in Phase | `days_in_phase` | Tage in aktueller Phase | `21` |
 | Naehrstoffplan | `nutrient_plan` | Nährplan des Runs | `Veg Standard` |
 | Naechste Phase | `next_phase` | Nächste Phase | `flowering` |

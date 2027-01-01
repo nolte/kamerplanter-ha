@@ -49,12 +49,14 @@ from .const import (
 )
 from .helpers import (
     annotate_tasks_with_names,
+    dominant_phase,
     drop_duplicate_care_tasks,
     normalize_tasks,
     parse_backend_datetime,
     phase_entry_for_week,
     phase_names_match,
     plant_display_name,
+    run_timeline_rows,
 )
 
 # Pest pressure levels that trigger an IPM alert event.
@@ -202,15 +204,12 @@ def _calc_plan_week(
     return None
 
 
-def _current_timeline_phase(
-    timeline: list[dict[str, Any]],
-) -> tuple[str | None, str | None]:
-    """Return name and start of the current phase of a run's phase timeline."""
-    for species in timeline:
-        for phase in species.get("phases", []):
-            if phase.get("status") == "current" and phase.get("phase_name"):
-                return phase["phase_name"], phase.get("actual_entered_at")
-    return None, None
+def _current_run_phase(run: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Return name and start of the phase a run is in."""
+    rows, current = run_timeline_rows(run)
+    if current is None:
+        return dominant_phase(run), None
+    return rows[current].get("phase_name"), rows[current].get("actual_entered_at")
 
 
 def _apply_local_run_plan_week(run: dict[str, Any]) -> None:
@@ -220,7 +219,7 @@ def _apply_local_run_plan_week(run: dict[str, Any]) -> None:
     showing the last entry of the plan.
     """
     entries = run.get("_phase_entries", [])
-    phase_name, entered_at = _current_timeline_phase(run["_timeline"])
+    phase_name, entered_at = _current_run_phase(run)
     week = _calc_plan_week(entries, phase_name, entered_at)
     if week is not None:
         entry = phase_entry_for_week(entries, week, phase_name)

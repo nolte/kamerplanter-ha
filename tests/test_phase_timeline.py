@@ -10,6 +10,7 @@ import pytest
 
 from custom_components.kamerplanter.sensor import (
     PlantNextPhaseSensor,
+    LocationRunDaysInPhaseSensor,
     LocationRunNextPhaseSensor,
     LocationRunPhaseSensor,
     LocationRunPhaseTimelineSensor,
@@ -230,3 +231,133 @@ def test_plant_next_phase_falls_back_to_the_plan() -> None:
     sensor = PlantNextPhaseSensor(_coord([plant]), _entry(), "p1", MagicMock())
 
     assert sensor.native_value == "fruiting"
+
+
+# --- dominant phase of a run ---------------------------------------------------
+
+
+def _mixed_run(dominant: str | None, **counts: int) -> dict[str, Any]:
+    """The run of _run, whose timeline plant is in vegetative, with a summary."""
+    return {
+        **_run(projected_start=_days_ago(-11)),
+        "phase_summary": {
+            "dominant_phase": dominant,
+            "dominant_phase_count": max(counts.values(), default=0),
+            "total_plant_count": sum(counts.values()),
+            "all_phases": counts,
+        },
+    }
+
+
+def _location_state(sensor_class: Any, run: dict[str, Any]) -> Any:
+    coord = _coord([{"key": "l1", "_primary_run": run}])
+    sensor = sensor_class(coord, _entry(), "l1", MagicMock())
+    sensor.async_write_ha_state = MagicMock()
+    sensor._handle_coordinator_update()
+    return sensor
+
+
+@pytest.mark.parametrize(
+    ("counts", "phase", "next_phase", "days", "statuses"),
+    [
+        # The timeline plant is ahead of most others.
+        (
+            {"seedling": 3, "vegetative": 1},
+            "seedling",
+            "vegetative",
+            24,
+            ["current", "projected", "projected"],
+        ),
+        (
+            {"vegetative": 3, "seedling": 1},
+            "vegetative",
+            "flowering",
+            10,
+            ["completed", "current", "projected"],
+        ),
+        # It is behind: the start of the dominant phase is unknown.
+        (
+            {"vegetative": 1, "flowering": 3},
+            "flowering",
+            None,
+            None,
+            ["completed", "completed", "current"],
+        ),
+    ],
+)
+def test_run_phase_is_the_dominant_one(
+    counts: dict[str, int],
+    phase: str,
+    next_phase: str | None,
+    days: int | None,
+    statuses: list[str],
+) -> None:
+    """State, steps, progress and successor all describe the same phase."""
+    run = _mixed_run(phase, **counts)
+    coord = _coord([run])
+    timeline = RunPhaseTimelineSensor(coord, _entry(), "r1", MagicMock())
+    location = _location_state(LocationRunPhaseTimelineSensor, run)
+
+    for sensor in (timeline, location):
+        attrs = sensor.extra_state_attributes
+        assert sensor.native_value == phase
+        assert attrs["current_phase_name"] == phase
+        assert attrs.get("days_in_phase") == days
+        assert attrs.get("phase_week") == (days and days // 7 + 1)
+        assert attrs.get("next_plan_phase") == next_phase
+        assert [
+            attrs[name]["status"] for name in ("seedling", "vegetative", "flowering")
+        ] == statuses
+        assert attrs[phase]["days"] == days
+        assert attrs["all_phases"] == counts
+        assert attrs["total_plant_count"] == 4
+        assert attrs["dominant_phase_count"] == 3
+
+    next_sensor = RunNextPhaseSensor(coord, _entry(), "r1", MagicMock())
+    assert next_sensor.native_value == next_phase
+    assert _location_state(LocationRunNextPhaseSensor, run).native_value == next_phase
+    assert _location_state(LocationRunDaysInPhaseSensor, run).native_value == days
+    phase_sensor = _location_state(LocationRunPhaseSensor, run)
+    assert phase_sensor.native_value == phase
+    assert phase_sensor.extra_state_attributes["all_phases"] == counts
+
+
+@pytest.mark.parametrize("summary", ["missing", None, "no plants"])
+def test_run_phase_without_a_dominant_phase_is_the_timelines(summary: Any) -> None:
+    run = _mixed_run(None)
+    if summary != "no plants":
+        run["phase_summary"] = None
+    if summary == "missing":
+        del run["phase_summary"]
+    sensor = RunPhaseTimelineSensor(_coord([run]), _entry(), "r1", MagicMock())
+
+    assert sensor.native_value == "vegetative"
+    assert sensor.extra_state_attributes["days_in_phase"] == 10
+    assert ("all_phases" in sensor.extra_state_attributes) == (summary == "no plants")
+    assert _location_state(LocationRunPhaseSensor, run).native_value == "vegetative"
+
+
+def test_dominant_phase_the_timeline_lacks_has_no_progress() -> None:
+    """The progress of another phase must not pass for the one shown."""
+    run = _mixed_run("fruiting", fruiting=2)
+    sensor = RunPhaseTimelineSensor(_coord([run]), _entry(), "r1", MagicMock())
+
+    assert sensor.native_value == "fruiting"
+    assert sensor.extra_state_attributes["current_phase_name"] == "fruiting"
+    assert "phase_week" not in sensor.extra_state_attributes
+    assert _location_state(LocationRunNextPhaseSensor, run).native_value is None
+
+
+def test_dominant_phase_of_the_second_species() -> None:
+    """Two species share the phase name; the one whose plant is in it counts."""
+    run = _mixed_run("vegetative", vegetative=3, seedling=1)
+    other = {
+        "phases": [
+            _row("seedling", "Sämling", "current", actual_entered_at=_days_ago(3)),
+            _row("vegetative", "Vegetative Phase", "projected"),
+        ]
+    }
+    for timeline in ([other, *run["_timeline"]], [*run["_timeline"], other]):
+        attrs = _run_attrs({**run, "_timeline": timeline})
+        assert attrs["days_in_phase"] == 10
+        assert attrs["vegetative"]["status"] == "current"
