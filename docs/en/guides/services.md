@@ -5,11 +5,11 @@ audience:
   - self-hosting-admin
 content_mode: reference
 track: user-docs
-last_updated: 2026-12-27
+last_updated: 2027-01-01
 ---
 # Services
 
-The integration provides 8 services. Use these services in automations, scripts, and the developer console.
+The integration provides 9 services. Use these services in automations, scripts, and the developer console.
 
 !!! note "Entity IDs are examples"
     Home Assistant builds entity IDs from the device name and the entity name in your HA language. Your IDs therefore differ from the examples. Pick the entity in the developer console instead of typing the ID.
@@ -80,31 +80,104 @@ data:
 
 ## `kamerplanter.confirm_care`
 
-Confirms a care reminder or dismisses its notification. It targets actionable notifications via the HA Companion App.
+Confirms care you did, or dismisses the notification of a care reminder. There are two ways. Use exactly one per call:
 
-!!! info "Actionable notifications"
-    These are interactive notifications with response buttons. You tap an action directly in the notification.
+- **By notification:** for action buttons in a notification on your phone.
+- **By plant:** for any other automation, and for care you did early.
+
+### By notification
 
 ```yaml
 service: kamerplanter.confirm_care
 data:
   notification_key: "notif_20260321_abc123"
+  task_key: "task_20260321_abc123"
   action: confirmed
 ```
 
 | Parameter | Required | Description |
 |-----------|----------|------------|
 | `notification_key` | Yes | Notification key |
+| `task_key` | No | The value `data.task_key` of the notification event. With it the backend confirms exactly the announced reminder. Backends up to v0.6.1 do not send the value and ignore it |
 | `action` | No | `confirmed` (default) confirms the care. `skipped` only dismisses the notification |
+
+!!! warning "Backends up to v0.6.1 send no key"
+    Their `kamerplanter_notification` event has an empty `notification_key`. An automation then cannot confirm by notification. Confirm by plant instead.
 
 !!! note "Own notifications only"
     The backend only finds notifications addressed to the account the API key belongs to. For a notification of another account you get a message that it was not found.
 
+!!! note "Reminders that are not due yet"
+    Backends newer than v0.6.1 refuse to confirm a reminder before its due day. The error message names the date. Did you do the care early? Then confirm it by plant.
+
 !!! warning "`skipped` does not skip a task"
-    With `skipped` the care task stays open and due. To really skip a task, use [`skip_task`](#kamerplanterskip_task).
+    With `skipped` the care task stays open and due. To really skip a task, use [`skip_task`](#kamerplanterskip_task). To postpone the care, use [`snooze_care`](#kamerplantersnooze_care).
 
 !!! example "With actionable notification"
     See [Automations: Actionable Care Notification](automations.md#actionable-care-notification) for a complete example.
+
+### By plant
+
+```yaml
+service: kamerplanter.confirm_care
+data:
+  entity_id: sensor.northern_lights_phase  # example ID, any entity of the plant
+  reminder_type: watering
+  volume_liters: 0.5
+  notes: "Soil was very dry"
+```
+
+| Parameter | Required | Description |
+|-----------|----------|------------|
+| `device_id` | Yes* | Device of the plant |
+| `entity_id` | Yes* | Any entity of the plant |
+| `reminder_type` | Yes | Kind of care, see [Reminder types](#reminder-types) |
+| `notes` | No | Free-text note |
+| `volume_liters` | No | Watered volume in liters, above 0. Without it the backend logs 1 liter |
+| `measured_ec` | No | Measured EC value (mS/cm) |
+| `measured_ph` | No | Measured pH value, 0 to 14 |
+
+*Provide either `device_id` or `entity_id`.
+
+`volume_liters`, `measured_ec`, and `measured_ph` only apply to `watering` and `fertilizing`. With any other type the service fails with an error message.
+
+Each call records the care again. If a care task of this type is due, the call completes it. A task that is not due yet stays open.
+
+!!! note "The notification on your phone"
+    Confirming by plant closes the plant's reminder in Kamerplanter. The daily notification that Kamerplanter sent to Home Assistant is a separate entry and stays open. Dismiss it instead of confirming the same care again.
+
+### Reminder types
+
+`watering`, `fertilizing`, `repotting`, `pest_check`, `location_check`, `humidity_check`, `deadheading`, `tuber_dig`, `storage_check`, `spring_uncover`, `winter_protection`, `dormancy_health_check`, `quarter_climate_check`
+
+---
+
+## `kamerplanter.snooze_care`
+
+Postpones a care reminder of a plant.
+
+```yaml
+service: kamerplanter.snooze_care
+data:
+  entity_id: sensor.northern_lights_phase  # example ID, any entity of the plant
+  reminder_type: fertilizing
+  snooze_days: 2
+```
+
+| Parameter | Required | Description |
+|-----------|----------|------------|
+| `device_id` | Yes* | Device of the plant |
+| `entity_id` | Yes* | Any entity of the plant |
+| `reminder_type` | Yes | Kind of care, see [Reminder types](#reminder-types) |
+| `snooze_days` | No | 1 to 7 days. Default: 1 |
+
+*Provide either `device_id` or `entity_id`.
+
+!!! warning "Backends up to v0.6.1 do not move the task"
+    They store the postponement, but the open care task keeps its date. Home Assistant then still shows it as due.
+
+!!! note "Required role"
+    To confirm or postpone care, the account of the API key needs at least the grower role in Kamerplanter.
 
 ---
 

@@ -22,7 +22,7 @@ Aufbau einer vollstaendigen Testinfrastruktur fuer die HA Custom Integration:
 - Coordinator-Tests (Auth-Fehler, Connection-Fehler, Timeout, Enrichment)
 - Entity-Tests (State-Werte, Attribute, Availability)
 - Diagnostics-Tests (Redaktion sensitiver Daten)
-- Service-Tests (fill_tank, water_channel, confirm_care)
+- Service-Tests (fill_tank, water_channel, confirm_care, snooze_care)
 
 ---
 
@@ -286,7 +286,12 @@ async def test_diagnostics_redaction(hass, mock_config_entry) -> None:
 | `test_fill_tank_by_key` | fill_tank mit direktem Tank-Key |
 | `test_fill_tank_missing_key` | fill_tank ohne Key → Error-Log |
 | `test_water_channel_by_entity_id` | water_channel mit Entity-ID |
-| `test_confirm_care` | confirm_care mit Notification-Key |
+| `test_confirm_care_request` | confirm_care mit Notification-Key |
+| `test_confirm_care_passes_the_task_key` | confirm_care reicht `task_key` weiter |
+| `test_confirm_care_not_due_names_the_date` | 422 `reminder_not_due` → uebersetzter Fehler mit Datum |
+| `test_confirm_care_by_plant` | confirm_care mit Pflanzen-Geraet oder -Entity |
+| `test_snooze_care` | snooze_care mit Pflanzen-Geraet oder -Entity |
+| `test_care_input_errors` | Fehlende, doppelte und wirkungslose Angaben → `ServiceValidationError` |
 | `test_refresh_data` | refresh_data triggert Coordinator-Refresh |
 
 ---
