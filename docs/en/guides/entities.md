@@ -167,7 +167,7 @@ The sensors from "Growth Phase" onward exist only for locations with an active r
     If Home Assistant runs in German, task names and instructions appear in German where Kamerplanter has a German text. Otherwise the default text appears. Care reminders ("watering", "pest_check") have no German text and stay English. After a language change the texts switch with the next poll.
 
 !!! info "Task suggestions"
-    Kamerplanter can suggest tasks. They appear only in the Task Suggestions sensor, not in the to-do list, the calendar, the other task sensors, or the care card. The `suggestions` attribute lists up to 20 of them, the ones due soonest first. Each has a `task_key`, `title`, `plant_name`, `reason` (shortened to 200 characters), and `due_date` (the calendar day). Accept or dismiss them with the services [`accept_task_suggestion`](services.md#kamerplanteraccept_task_suggestion) and [`dismiss_task_suggestion`](services.md#kamerplanterdismiss_task_suggestion).
+    Kamerplanter can suggest tasks. They appear only in the Task Suggestions sensor, not in the to-do list, the calendar, the other task sensors, or the care card. The `suggestions` attribute lists up to 20 of them, the ones due soonest first. Each has a `task_key`, `title` (shortened to 120 characters), `plant_name` (60), `reason` (200), and `due_date` (the calendar day). Accept or dismiss them with the services [`accept_task_suggestion`](services.md#kamerplanteraccept_task_suggestion) and [`dismiss_task_suggestion`](services.md#kamerplanterdismiss_task_suggestion).
 
 ---
 

@@ -208,10 +208,14 @@ async def test_suggestions_have_their_own_sensor(instance: Instance, freezer) ->
     assert instance.state("todo", "todo").state == "1"
 
 
-async def test_suggestion_attributes_stay_recordable(instance: Instance) -> None:
-    """Many long suggestions stay below the recorder's attribute limit."""
+async def test_suggestion_attributes_stay_recordable(
+    hass: HomeAssistant, instance: Instance
+) -> None:
+    """Many long suggestions stay below the recorder's attribute limit in bytes."""
+    hass.config.language = "de"
+    german = "Beet gründlich wässern. " * 200
     instance.tasks = [
-        _suggestion(str(i), None, name="N" * 200, suggestion_reason="R" * 5000)
+        _suggestion(str(i), None, name_de=german, suggestion_reason=german)
         for i in range(60)
     ]
     await instance.setup()
@@ -219,7 +223,8 @@ async def test_suggestion_attributes_stay_recordable(instance: Instance) -> None
     state = instance.state("sensor", "task_suggestions")
     assert state.state == "60"
     assert len(state.attributes["suggestions"]) == 20
-    assert len(json.dumps(state.attributes["suggestions"])) < 16384
+    recorded = json.dumps(state.attributes["suggestions"], ensure_ascii=False)
+    assert len(recorded.encode()) < 16384
 
 
 async def test_suggested_care_is_named_after_the_plant(instance: Instance) -> None:

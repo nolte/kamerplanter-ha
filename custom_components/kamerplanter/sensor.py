@@ -2047,9 +2047,17 @@ class TasksOverdueSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
 
 
 # Bounds of the suggestion list. Home Assistant records no attributes of a state
-# whose attributes exceed 16 KiB; a task name has at most 200 characters.
+# whose attributes exceed 16 KiB, and the backend does not limit every text.
 _MAX_LISTED_SUGGESTIONS = 20
+_MAX_SUGGESTION_TITLE = 120
+_MAX_SUGGESTION_PLANT = 60
 _MAX_SUGGESTION_REASON = 200
+
+
+def _shorten(text: str | None, limit: int) -> str:
+    """Cut a text to ``limit`` characters, marking the cut."""
+    text = text or ""
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _suggestion_detail(task: dict[str, Any]) -> dict[str, Any]:
@@ -2057,15 +2065,14 @@ def _suggestion_detail(task: dict[str, Any]) -> dict[str, Any]:
     # The name of a care reminder starts with the plant's code, which only
     # ``_display_name`` resolves; any other name is the title itself.
     is_care = task.get("category") == "care_reminder"
-    reason = task.get("suggestion_reason") or ""
-    if len(reason) > _MAX_SUGGESTION_REASON:
-        reason = reason[: _MAX_SUGGESTION_REASON - 1] + "…"
     due_on = task["_due_on"]
     return {
         "task_key": task.get("key", ""),
-        "title": task["_display_name"] if is_care else task["_name"],
-        "plant_name": task.get("plant_name", ""),
-        "reason": reason,
+        "title": _shorten(
+            task["_display_name"] if is_care else task["_name"], _MAX_SUGGESTION_TITLE
+        ),
+        "plant_name": _shorten(task.get("plant_name"), _MAX_SUGGESTION_PLANT),
+        "reason": _shorten(task.get("suggestion_reason"), _MAX_SUGGESTION_REASON),
         "due_date": due_on.isoformat() if due_on else "",
     }
 

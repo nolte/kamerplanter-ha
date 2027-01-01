@@ -137,7 +137,7 @@ Ein Device pro Tank. Optionale Zuordnung zu einem Standort ueber `suggested_area
 |----------------|-------------|------|-------------|-------------|----------------|-------------|
 | `tasks_due_today` | Anzahl heute faelliger Aufgaben | — | MEASUREMENT | — | — | TaskCoordinator: offene Aufgaben (`pending` + `in_progress`, ohne `suggested`) mit Faelligkeitstag heute |
 | `tasks_overdue` | Anzahl ueberfaelliger Aufgaben | — | MEASUREMENT | — | — | TaskCoordinator: offene Aufgaben mit `_days_overdue > 0` (kein eigener Overdue-Endpoint) |
-| `task_suggestions` | Anzahl der Aufgabenvorschlaege des Backends (`suggested`), ueber die noch nicht entschieden ist. Attribut `suggestions`: hoechstens 20 Eintraege, frueheste Faelligkeit zuerst (`task_key`, `title`, `plant_name`, `reason` auf 200 Zeichen gekuerzt, `due_date` als Kalendertag) | — | MEASUREMENT | — | — | TaskCoordinator: `data.suggestions` (`TaskList`). Vorschlaege erscheinen in keiner anderen Entity |
+| `task_suggestions` | Anzahl der Aufgabenvorschlaege des Backends (`suggested`), ueber die noch nicht entschieden ist. Attribut `suggestions`: hoechstens 20 Eintraege, frueheste Faelligkeit zuerst (`task_key`, `title`, `plant_name`, `reason` auf 120, 60 und 200 Zeichen gekuerzt, `due_date` als Kalendertag) | — | MEASUREMENT | — | — | TaskCoordinator: `data.suggestions` (`TaskList`). Vorschlaege erscheinen in keiner anderen Entity |
 | `next_watering` | Pflanze mit der naechsten faelligen Giess-Aufgabe (State = Pflanzenname; Attribute `due_date`, `plant_key`, `task_key`) | — | — | — | — | TaskCoordinator: frueheste offene Giess-Aufgabe |
 
 #### Binary Sensors
