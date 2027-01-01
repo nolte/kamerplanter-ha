@@ -9,7 +9,7 @@ last_updated: 2027-01-01
 ---
 # Services
 
-The integration provides 9 services. Use these services in automations, scripts, and the developer console.
+The integration provides 12 services. Use these services in automations, scripts, and the developer console.
 
 !!! note "Entity IDs are examples"
     Home Assistant builds entity IDs from the device name and the entity name in your HA language. Your IDs therefore differ from the examples. Pick the entity in the developer console instead of typing the ID.
@@ -234,9 +234,68 @@ data:
 
 ---
 
+## `kamerplanter.accept_task_suggestion`
+
+Turns a task Kamerplanter suggests into an ordinary open task. It then appears in the to-do list and the calendar. The `task_key` of each suggestion is in the `suggestions` attribute of the [Task Suggestions sensor](entities.md#server-sensors).
+
+```yaml
+service: kamerplanter.accept_task_suggestion
+data:
+  # example ID; takes the suggestion due soonest
+  task_key: "{{ state_attr('sensor.kamerplanter_task_suggestions', 'suggestions')[0].task_key }}"
+```
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `task_key` | Yes | Key of the suggestion |
+| `entry_id` | No | Target a specific instance (only needed with multiple instances) |
+
+---
+
+## `kamerplanter.dismiss_task_suggestion`
+
+Closes a suggested task without doing it. Kamerplanter marks it as skipped.
+
+```yaml
+service: kamerplanter.dismiss_task_suggestion
+data:
+  task_key: "task_20260321_abc123"
+  reason: "Rain is forecast for tomorrow"
+```
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `task_key` | Yes | Key of the suggestion |
+| `reason` | No | Why you dismiss it, up to 500 characters. Kamerplanter stores it as the note of the task |
+| `entry_id` | No | Target a specific instance (only needed with multiple instances) |
+
+---
+
+## `kamerplanter.reopen_task`
+
+Puts a completed or skipped task back to open. The integration only knows open tasks, so you have to supply the key yourself, for example from the [`kamerplanter_task_completed` event](entities.md#events). A dismissed suggestion comes back as a suggestion.
+
+```yaml
+service: kamerplanter.reopen_task
+data:
+  task_key: "task_20260321_abc123"
+  undo: true
+```
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `task_key` | Yes | Key of the closed task |
+| `undo` | No | Also cancel the care entry the completion recorded (default: `false`) |
+| `entry_id` | No | Target a specific instance (only needed with multiple instances) |
+
+!!! note "Who may do this"
+    These three services need at least the grower role in Kamerplanter. With `undo: true` the account that completed the task has ten minutes; an account with the lead role can undo at any time.
+
+---
+
 ## `kamerplanter.refresh_data`
 
-Forces a re-poll of all seven coordinators. Use it after manual changes in the Kamerplanter backend.
+Forces a re-poll of all six coordinators. Use it after manual changes in the Kamerplanter backend.
 
 ```yaml
 service: kamerplanter.refresh_data

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import date, datetime, timezone
+from math import inf
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -21,7 +22,6 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from .coordinator import (
-    KamerplanterAlertCoordinator,
     KamerplanterLocationCoordinator,
     KamerplanterPlantCoordinator,
     KamerplanterTaskCoordinator,
@@ -42,6 +42,7 @@ from .helpers import (
     plant_run_watering_date,
     run_schedule_next_dates,
     method_params_volume,
+    overdue_tasks,
     parse_backend_datetime,
     phase_entry_weeks,
     phase_names_match,
@@ -127,7 +128,6 @@ async def async_setup_entry(
     run_coord = coordinators.get("runs")
     loc_coord: KamerplanterLocationCoordinator = coordinators["locations"]
     task_coord: KamerplanterTaskCoordinator = coordinators["tasks"]
-    alert_coord: KamerplanterAlertCoordinator = coordinators["alerts"]
     ipm_coord = coordinators.get("ipm")
 
     entities: list[SensorEntity] = []
@@ -422,7 +422,8 @@ async def async_setup_entry(
     entities.extend(
         [
             TasksDueTodaySensor(task_coord, entry, srv_dev),
-            TasksOverdueSensor(alert_coord, entry, srv_dev),
+            TasksOverdueSensor(task_coord, entry, srv_dev),
+            TaskSuggestionsSensor(task_coord, entry, srv_dev),
             NextWateringSensor(task_coord, entry, srv_dev),
         ]
     )
@@ -1911,7 +1912,7 @@ def _task_detail(task: dict[str, Any]) -> dict[str, Any]:
     """
     due_on = task["_due_on"]
     detail = {
-        "name": task.get("plant_name") or task.get("name", ""),
+        "name": task.get("plant_name") or task.get("_name") or task.get("name", ""),
         "task_key": task.get("key", ""),
         "category": task.get("category", ""),
         # Concrete care activity ("watering", "pest_check", ...); the card
@@ -2012,7 +2013,7 @@ class TasksOverdueSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
 
     def __init__(
         self,
-        coordinator: KamerplanterAlertCoordinator,
+        coordinator: KamerplanterTaskCoordinator,
         entry: ConfigEntry,
         device_info: DeviceInfo,
     ) -> None:
@@ -2021,20 +2022,12 @@ class TasksOverdueSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        if not self.coordinator.data:
-            self._attr_native_value = 0
-            self._attr_extra_state_attributes = {
-                "plants": [],
-                "oldest_overdue_days": 0,
-            }
-            self.async_write_ha_state()
-            return
-
-        self._attr_native_value = len(self.coordinator.data)
+        overdue = overdue_tasks(self.coordinator.data)
+        self._attr_native_value = len(overdue)
         self._attr_extra_state_attributes = {
-            "plants": [_task_detail(task) for task in self.coordinator.data],
+            "plants": [_task_detail(task) for task in overdue],
             "oldest_overdue_days": max(
-                task["_days_overdue"] for task in self.coordinator.data
+                (task["_days_overdue"] for task in overdue), default=0
             ),
         }
         self.async_write_ha_state()
@@ -2051,6 +2044,80 @@ class TasksOverdueSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
         # An empty list is a result too: it must replace the restored value.
         if self.coordinator.data is not None:
             self._handle_coordinator_update()
+
+
+# Bounds of the suggestion list. Home Assistant records no attributes of a state
+# whose attributes exceed 16 KiB, and the backend does not limit every text.
+_MAX_LISTED_SUGGESTIONS = 20
+_MAX_SUGGESTION_TITLE = 120
+_MAX_SUGGESTION_PLANT = 60
+_MAX_SUGGESTION_REASON = 200
+
+
+def _shorten(text: str | None, limit: int) -> str:
+    """Cut a text to ``limit`` characters, marking the cut."""
+    text = text or ""
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _suggestion_detail(task: dict[str, Any]) -> dict[str, Any]:
+    """Build the list entry of a task suggestion."""
+    # The name of a care reminder starts with the plant's code, which only
+    # ``_display_name`` resolves; any other name is the title itself.
+    is_care = task.get("category") == "care_reminder"
+    due_on = task["_due_on"]
+    return {
+        "task_key": task.get("key", ""),
+        "title": _shorten(
+            task["_display_name"] if is_care else task["_name"], _MAX_SUGGESTION_TITLE
+        ),
+        "plant_name": _shorten(task.get("plant_name"), _MAX_SUGGESTION_PLANT),
+        "reason": _shorten(task.get("suggestion_reason"), _MAX_SUGGESTION_REASON),
+        "due_date": due_on.isoformat() if due_on else "",
+    }
+
+
+class TaskSuggestionsSensor(KamerplanterEntity, SensorEntity):
+    """Sensor showing the number of tasks the backend suggests."""
+
+    _attr_translation_key = "task_suggestions"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    coordinator: KamerplanterTaskCoordinator
+
+    def __init__(
+        self,
+        coordinator: KamerplanterTaskCoordinator,
+        entry: ConfigEntry,
+        device_info: DeviceInfo,
+    ) -> None:
+        super().__init__(coordinator, entry.entry_id, device_info)
+        self._attr_unique_id = f"{entry.entry_id}_kp_task_suggestions"
+
+    @property
+    def _suggestions(self) -> list[dict[str, Any]]:
+        return (
+            self.coordinator.data.suggestions
+            if self.coordinator.data is not None
+            else []
+        )
+
+    @property
+    def native_value(self) -> int:
+        """Return the number of suggestions, including those not listed."""
+        return len(self._suggestions)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the suggestions, the ones due soonest first."""
+        ordered = sorted(
+            self._suggestions,
+            key=lambda task: task["_due_at"].timestamp() if task["_due_at"] else inf,
+        )
+        return {
+            "suggestions": [
+                _suggestion_detail(task) for task in ordered[:_MAX_LISTED_SUGGESTIONS]
+            ]
+        }
 
 
 class NextWateringSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
@@ -2094,6 +2161,7 @@ class NextWateringSensor(KamerplanterEntity, RestoreEntity, SensorEntity):
         if earliest_task:
             plant_name = (
                 earliest_task.get("plant_name")
+                or earliest_task.get("_name")
                 or earliest_task.get("name")
                 or "Unknown"
             )

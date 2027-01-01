@@ -5,9 +5,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from custom_components.kamerplanter.helpers import (
     annotate_tasks_with_names,
     build_plant_name_index,
+    drop_duplicate_care_tasks,
+    normalize_tasks,
     plant_display_name,
     resolve_entry_id,
     resolve_plant_channel,
@@ -375,3 +379,84 @@ def test_annotate_tasks_with_names_tolerates_empty_inputs() -> None:
     # No plant match → no plant_name added, display falls back to raw name.
     assert "plant_name" not in tasks[0]
     assert tasks[0]["_display_name"] == "Raw name"
+
+
+# --- German task texts (issue #113) ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("language", "task", "name", "label", "instruction"),
+    [
+        (
+            "de",
+            {"name": "Topping", "name_de": "Haupttrieb kappen", "category": "training"},
+            "Haupttrieb kappen",
+            "Drachenbaum — Haupttrieb kappen",
+            "Schneiden",
+        ),
+        (
+            "de-CH",
+            {"name": "Check", "name_de": "Blatt - Kontrolle"},
+            "Blatt - Kontrolle",
+            "Drachenbaum — Blatt - Kontrolle",
+            "Schneiden",
+        ),
+        (
+            "en",
+            {"name": "Topping", "name_de": "Haupttrieb kappen", "category": "training"},
+            "Topping",
+            "Drachenbaum — training",
+            "Cut",
+        ),
+        # Care reminders carry no German name and stay English.
+        (
+            "de",
+            {"name": "DRAC-1 — watering", "name_de": "", "category": "care_reminder"},
+            "DRAC-1 — watering",
+            "Drachenbaum — watering",
+            "Schneiden",
+        ),
+    ],
+)
+def test_task_texts_follow_the_language(
+    language, task, name, label, instruction
+) -> None:
+    record = {
+        **task,
+        "entity_key": "p1",
+        "instruction": "Cut",
+        "instruction_de": "Schneiden",
+    }
+    plants = [{"key": "p1", "instance_id": "DRAC-1", "plant_name": "Drachenbaum"}]
+
+    annotate_tasks_with_names([record], plants, language)
+
+    assert record["_name"] == name
+    assert record["_display_name"] == label
+    assert record["_instruction"] == instruction
+
+
+def test_german_task_texts_fall_back_to_the_default() -> None:
+    record = {"name": "Topping", "name_de": " ", "instruction": "Cut"}
+    annotate_tasks_with_names([record], [], "de")
+    assert (record["_name"], record["_display_name"]) == ("Topping", "Topping")
+    assert record["_instruction"] == "Cut"
+
+
+def test_parsing_ignores_the_german_name() -> None:
+    """Activity, plant link and deduplication read ``name`` in any language."""
+    tasks = [
+        {
+            "key": key,
+            "name": "DRAC-1 — watering",
+            "name_de": f"Gießen {key}",
+            "category": "care_reminder",
+        }
+        for key in ("a", "b")
+    ]
+    normalize_tasks(tasks)
+    [task] = drop_duplicate_care_tasks(tasks)
+    annotate_tasks_with_names([task], [{"key": "p1", "instance_id": "DRAC-1"}], "de")
+    assert task["_activity"] == "watering"
+    assert task["plant_name"] == "DRAC-1"
+    assert task["_display_name"] == "DRAC-1 — Gießen a"

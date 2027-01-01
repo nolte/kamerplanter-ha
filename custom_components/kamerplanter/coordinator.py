@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -29,14 +29,12 @@ from .api import (
     KamerplanterValidationError,
 )
 from .const import (
-    CONF_POLL_ALERTS,
     CONF_POLL_IPM,
     CONF_POLL_LOCATIONS,
     CONF_POLL_PLANTS,
     CONF_POLL_TASKS,
     CONF_POLL_WEATHER,
     CONF_TENANT_SLUG,
-    DEFAULT_POLL_ALERTS,
     DEFAULT_POLL_IPM,
     DEFAULT_POLL_LOCATIONS,
     DEFAULT_POLL_PLANTS,
@@ -72,7 +70,9 @@ _PLAN_WEEK_RETRY = timedelta(days=1)
 _LOGGER = logging.getLogger(__name__)
 
 
-async def _annotate_tasks(api: KamerplanterApi, tasks: list[dict[str, Any]]) -> None:
+async def _annotate_tasks(
+    api: KamerplanterApi, tasks: list[dict[str, Any]], language: str
+) -> None:
     """Attach readable plant/display names to a task list in place (issue #57).
 
     Loads the plant instances once to resolve each task's referenced plant into
@@ -85,21 +85,45 @@ async def _annotate_tasks(api: KamerplanterApi, tasks: list[dict[str, Any]]) -> 
     except Exception:  # noqa: BLE001
         _LOGGER.debug("Could not load plants for task name resolution")
         plants = []
-    annotate_tasks_with_names(tasks, plants)
+    annotate_tasks_with_names(tasks, plants, language)
 
 
-async def _fetch_open_tasks(api: KamerplanterApi) -> list[dict[str, Any]]:
-    """Read all open tasks and enrich them for the entities.
+class TaskList(list[dict[str, Any]]):
+    """The open tasks, with the backend's suggestions kept apart.
 
-    Single entry point for task data, shared by the task and alert coordinators
-    so both classify due dates the same way.
+    A suggestion is not work to do until the user accepts it, so it must not be
+    found among the tasks. Both count for equality: the coordinator notifies its
+    entities only when its data differs.
     """
+
+    def __init__(
+        self,
+        tasks: Iterable[dict[str, Any]] = (),
+        suggestions: Iterable[dict[str, Any]] = (),
+    ) -> None:
+        super().__init__(tasks)
+        self.suggestions = list(suggestions)
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, list)
+            and super().__eq__(other)
+            and self.suggestions == getattr(other, "suggestions", [])
+        )
+
+    def __ne__(self, other: object) -> bool:
+        return not self == other
+
+
+async def _fetch_open_tasks(api: KamerplanterApi, language: str) -> TaskList:
+    """Read all open tasks and suggestions and enrich them for the entities."""
     # The API client bounds each page read itself, so this needs no budget.
-    tasks = await api.async_get_open_tasks()
-    normalize_tasks(tasks)
-    tasks = drop_duplicate_care_tasks(tasks)
-    await _annotate_tasks(api, tasks)
-    return tasks
+    rows = await api.async_get_open_tasks()
+    normalize_tasks(rows)
+    tasks = drop_duplicate_care_tasks([r for r in rows if not r.get("suggested")])
+    suggestions = [row for row in rows if row.get("suggested")]
+    await _annotate_tasks(api, [*tasks, *suggestions], language)
+    return TaskList(tasks, suggestions)
 
 
 def _is_truncated(rows: list[dict[str, Any]]) -> bool:
@@ -745,36 +769,6 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                 return locations
 
 
-class KamerplanterAlertCoordinator(KamerplanterCoordinator):
-    """Coordinator for alerts: open tasks due before today, oldest first.
-
-    Derived from the open tasks instead of ``GET /tasks/overdue``, which omits
-    started tasks and lists a task due earlier today as overdue already.
-    """
-
-    def __init__(
-        self, hass: HomeAssistant, entry: ConfigEntry, api: KamerplanterApi
-    ) -> None:
-        interval = entry.options.get(CONF_POLL_ALERTS, DEFAULT_POLL_ALERTS)
-        super().__init__(
-            hass,
-            _LOGGER,
-            name=f"{DOMAIN}_alerts",
-            config_entry=entry,
-            update_interval=timedelta(seconds=interval),
-            always_update=False,
-        )
-        self.api = api
-
-    async def _async_update_data(self) -> list[dict[str, Any]]:
-        with self._backend_errors():
-            tasks = await _fetch_open_tasks(self.api)
-            return sorted(
-                (task for task in tasks if (task["_days_overdue"] or 0) > 0),
-                key=lambda task: task["_due_at"],
-            )
-
-
 class KamerplanterRunCoordinator(KamerplanterCoordinator):
     """Coordinator for planting run data."""
 
@@ -853,7 +847,12 @@ class KamerplanterRunCoordinator(KamerplanterCoordinator):
 
 
 class KamerplanterTaskCoordinator(KamerplanterCoordinator):
-    """Coordinator for open tasks (pending and in progress)."""
+    """Coordinator for open tasks (pending and in progress) and suggestions.
+
+    The only reader of tasks: the overdue ones are derived from its data (see
+    ``overdue_tasks``) instead of ``GET /tasks/overdue``, which omits started
+    tasks and lists a task due earlier today as overdue already.
+    """
 
     def __init__(
         self, hass: HomeAssistant, entry: ConfigEntry, api: KamerplanterApi
@@ -869,9 +868,9 @@ class KamerplanterTaskCoordinator(KamerplanterCoordinator):
         )
         self.api = api
 
-    async def _async_update_data(self) -> list[dict[str, Any]]:
+    async def _async_update_data(self) -> TaskList:
         with self._backend_errors():
-            return await _fetch_open_tasks(self.api)
+            return await _fetch_open_tasks(self.api, self.hass.config.language)
 
 
 def _days_until(date_iso: str | None) -> int | None:

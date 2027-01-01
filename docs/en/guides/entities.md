@@ -5,11 +5,11 @@ audience:
   - self-hosting-admin
 content_mode: reference
 track: user-docs
-last_updated: 2026-12-27
+last_updated: 2027-01-01
 ---
 # Entities
 
-The integration creates entities for you. You get one set per selected plant, location, and tank. Each entity belongs to one of the [7 coordinators](../development/architecture.md#coordinators-coordinatorpy). It refreshes on that coordinator's polling schedule.
+The integration creates entities for you. You get one set per selected plant, location, and tank. Each entity belongs to one of the [6 coordinators](../development/architecture.md#coordinators-coordinatorpy). It refreshes on that coordinator's polling schedule.
 
 !!! note "Entity IDs are examples"
     Home Assistant builds entity IDs from the device name and the entity name in your HA language. Your IDs therefore differ from the examples. The tables therefore give the entity name as an English Home Assistant shows it, and its language-independent key (`translation_key`). You find the real ID under **Settings** > **Devices & Services** > **Kamerplanter** on the device in question.
@@ -157,10 +157,17 @@ The sensors from "Growth Phase" onward exist only for locations with an active r
 |--------|-----|------------|---------|
 | Tasks Due Today | `tasks_due_today` | Tasks due today | `3` |
 | Tasks Overdue | `tasks_overdue` | Overdue tasks | `1` |
+| Task Suggestions | `task_suggestions` | Tasks Kamerplanter suggests and you have not decided on yet. Attribute: `suggestions` (see below) | `2` |
 | Next Watering | `next_watering` | Plant with the next watering task due. The date is in the `due_date` attribute | `Monstera` |
 
 !!! info "Which tasks count"
-    The integration reads all open tasks: those not yet started and those already started. Suggestions you have not yet accepted in Kamerplanter do not count. A task is overdue from the day after its due day.
+    The integration reads all open tasks: those not yet started and those already started. Suggestions you have not accepted yet do not count. A task is overdue from the day after its due day; the sensors turn at the first poll of that day.
+
+!!! info "Language of the tasks"
+    If Home Assistant runs in German, task names and instructions appear in German where Kamerplanter has a German text. Otherwise the default text appears. Care reminders ("watering", "pest_check") have no German text and stay English. After a language change the texts switch with the next poll.
+
+!!! info "Task suggestions"
+    Kamerplanter can suggest tasks. They appear only in the Task Suggestions sensor, not in the to-do list, the calendar, the other task sensors, or the care card. The `suggestions` attribute lists up to 20 of them, the ones due soonest first. Each has a `task_key`, `title` (shortened to 120 characters), `plant_name` (60), `reason` (200), and `due_date` (the calendar day). Accept or dismiss them with the services [`accept_task_suggestion`](services.md#kamerplanteraccept_task_suggestion) and [`dismiss_task_suggestion`](services.md#kamerplanterdismiss_task_suggestion).
 
 ---
 
@@ -168,9 +175,9 @@ The sensors from "Growth Phase" onward exist only for locations with an active r
 
 | Entity (name in HA) | Key | Description | Coordinator |
 |--------|-----|------------|-------------|
-| Needs Attention | `needs_attention` | Plant has overdue tasks. Every active plant has this sensor | Alert |
-| Needs Attention | `needs_attention` | Location or one of its plants has overdue tasks | Alert |
-| Care Overdue | `care_overdue` | At least one task is overdue (attribute: `overdue_count`) | Alert |
+| Needs Attention | `needs_attention` | Plant has overdue tasks. Every active plant has this sensor | Task |
+| Needs Attention | `needs_attention` | Location or one of its plants has overdue tasks | Task |
+| Care Overdue | `care_overdue` | At least one task is overdue (attribute: `overdue_count`) | Task |
 | Safe to Harvest | `harvest_safe` | Harvest safe (waiting period elapsed) | IPM |
 | Pest Alert | `pest_alert` | Pest pressure `high` or `critical` | IPM |
 | Frost Forecast | `frost_forecast` | Per-site frost warning from the weather forecast | Weather |

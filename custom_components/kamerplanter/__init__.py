@@ -24,11 +24,14 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import (
     KamerplanterApi,
     KamerplanterApiError,
+    KamerplanterConflictError,
     KamerplanterNoResponseError,
     KamerplanterNotFoundError,
     KamerplanterPermissionError,
     KamerplanterReminderNotDueError,
     KamerplanterTenantAccessError,
+    KamerplanterUnknownRouteError,
+    KamerplanterValidationError,
 )
 from .const import (
     CARE_REMINDER_TYPES,
@@ -38,18 +41,20 @@ from .const import (
     DEFAULT_API_PATH,
     DOMAIN,
     PLATFORMS,
+    SERVICE_ACCEPT_TASK_SUGGESTION,
     SERVICE_CLEAR_CACHE,
     SERVICE_COMPLETE_TASK,
     SERVICE_CONFIRM_CARE,
+    SERVICE_DISMISS_TASK_SUGGESTION,
     SERVICE_FILL_TANK,
     SERVICE_REFRESH,
+    SERVICE_REOPEN_TASK,
     SERVICE_SKIP_TASK,
     SERVICE_SNOOZE_CARE,
     SERVICE_START_TASK,
     SERVICE_WATER_CHANNEL,
 )
 from .coordinator import (
-    KamerplanterAlertCoordinator,
     KamerplanterCoordinator,
     KamerplanterIpmCoordinator,
     KamerplanterLocationCoordinator,
@@ -123,7 +128,6 @@ async def async_setup_entry(
         "plants": KamerplanterPlantCoordinator(hass, entry, api),
         "locations": KamerplanterLocationCoordinator(hass, entry, api),
         "runs": KamerplanterRunCoordinator(hass, entry, api),
-        "alerts": KamerplanterAlertCoordinator(hass, entry, api),
         "tasks": KamerplanterTaskCoordinator(hass, entry, api),
         "ipm": KamerplanterIpmCoordinator(hass, entry, api),
         "weather": KamerplanterWeatherCoordinator(hass, entry, api),
@@ -397,6 +401,9 @@ _SERVICES: tuple[str, ...] = (
     SERVICE_START_TASK,
     SERVICE_COMPLETE_TASK,
     SERVICE_SKIP_TASK,
+    SERVICE_ACCEPT_TASK_SUGGESTION,
+    SERVICE_DISMISS_TASK_SUGGESTION,
+    SERVICE_REOPEN_TASK,
 )
 
 
@@ -465,6 +472,32 @@ _SNOOZE_CARE_SCHEMA = vol.Schema(
             vol.All(vol.Coerce(int), vol.Range(min=1, max=7)), default=1
         ),
     }
+)
+
+# A template may turn a numeric key into a number, hence ``cv.string``.
+_TASK_KEY_FIELDS: dict[vol.Marker, Any] = {
+    vol.Required("task_key"): vol.All(cv.string, vol.Strip, vol.Length(min=1)),
+    vol.Optional("entry_id"): _optional(cv.string),
+}
+_ACCEPT_TASK_SUGGESTION_SCHEMA = vol.Schema(_TASK_KEY_FIELDS)
+_DISMISS_TASK_SUGGESTION_SCHEMA = vol.Schema(
+    {
+        **_TASK_KEY_FIELDS,
+        # The backend's limit for the reason.
+        vol.Optional("reason"): _optional(vol.All(cv.string, vol.Length(max=500))),
+    }
+)
+_REOPEN_TASK_SCHEMA = vol.Schema(
+    {
+        **_TASK_KEY_FIELDS,
+        vol.Optional("undo", default=False): _optional(cv.boolean, default=False),
+    }
+)
+
+# Conflict codes of a task that is no open suggestion (any more).
+_NO_SUGGESTION_CODES: tuple[str, ...] = (
+    "task.not_a_suggestion",
+    "task.suggestion_closed",
 )
 
 # ``confirm_care`` fields that name the plant, and those only the route per
@@ -1117,6 +1150,68 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         """Handle the skip_task service call."""
         await _handle_task_action(call, "skip", "async_skip_task")
 
+    async def _decide_task(call: ServiceCall, api_method: str, *args: Any) -> None:
+        """Call a suggestion or reopen route of a task and refresh everything."""
+        runtime_data = _resolve_runtime_data(
+            call, ambiguity_hint="an explicit entry_id"
+        )
+        if not runtime_data:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="instance_not_resolved",
+            )
+        task_key = call.data["task_key"]
+        try:
+            await getattr(runtime_data.api, api_method)(task_key, *args)
+        except KamerplanterApiError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=_task_error_key(err, call),
+                translation_placeholders={"task": task_key, "error": str(err)},
+            ) from err
+        for coordinator in runtime_data.coordinators.values():
+            await coordinator.async_request_refresh()
+
+    def _task_error_key(err: KamerplanterApiError, call: ServiceCall) -> str:
+        """Return the translation key that explains a refused task request."""
+        reopening = call.service == SERVICE_REOPEN_TASK
+        match err:
+            case KamerplanterNoResponseError():
+                return "task_outcome_unknown"
+            case KamerplanterUnknownRouteError():
+                return "task_action_unsupported"
+            case KamerplanterNotFoundError():
+                return "task_not_found"
+            case KamerplanterConflictError() if err.code in _NO_SUGGESTION_CODES:
+                return "task_not_a_suggestion"
+            case KamerplanterConflictError():
+                return "task_conflict"
+            # The backend refuses to reopen an open task as invalid input.
+            case KamerplanterValidationError() if reopening:
+                return "task_not_closed"
+            # No access to the tenant at all is a different problem than a role.
+            case KamerplanterTenantAccessError():
+                return "task_action_failed"
+            case KamerplanterPermissionError() if call.data.get("undo"):
+                return "task_undo_forbidden"
+            case KamerplanterPermissionError():
+                return "task_action_forbidden"
+        return "task_action_failed"
+
+    async def handle_accept_task_suggestion(call: ServiceCall) -> None:
+        """Turn a suggested task into an ordinary open task."""
+        await _decide_task(call, "async_accept_task_suggestion")
+
+    async def handle_dismiss_task_suggestion(call: ServiceCall) -> None:
+        """Close a suggested task as skipped."""
+        await _decide_task(
+            call, "async_dismiss_task_suggestion", call.data.get("reason")
+        )
+
+    async def handle_reopen_task(call: ServiceCall) -> None:
+        """Reopen a completed or skipped task."""
+        await _decide_task(call, "async_reopen_task", call.data["undo"])
+
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, handle_refresh)
     hass.services.async_register(DOMAIN, SERVICE_CLEAR_CACHE, handle_clear_cache)
     hass.services.async_register(
@@ -1132,3 +1227,18 @@ async def _async_register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, SERVICE_START_TASK, handle_start_task)
     hass.services.async_register(DOMAIN, SERVICE_COMPLETE_TASK, handle_complete_task)
     hass.services.async_register(DOMAIN, SERVICE_SKIP_TASK, handle_skip_task)
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_ACCEPT_TASK_SUGGESTION,
+        handle_accept_task_suggestion,
+        schema=_ACCEPT_TASK_SUGGESTION_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DISMISS_TASK_SUGGESTION,
+        handle_dismiss_task_suggestion,
+        schema=_DISMISS_TASK_SUGGESTION_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_REOPEN_TASK, handle_reopen_task, schema=_REOPEN_TASK_SCHEMA
+    )

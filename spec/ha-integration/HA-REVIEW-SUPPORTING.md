@@ -168,7 +168,7 @@ action:
 
 **Bereits spezifiziert in HA-CUSTOM-INTEGRATION.md:**
 - `sensor.kp_{plant}_health_score` — Aggregierter IPM + Quality-Score in % (HA-003), gepollt via `PlantCoordinator` alle 300s
-- `binary_sensor.kp_{plant}_needs_attention` — Alerts + ueberfaellige Tasks (HA-003), gepollt via `AlertCoordinator` alle 60s
+- `binary_sensor.kp_{plant}_needs_attention` — Alerts + ueberfaellige Tasks (HA-003), gepollt via `AlertCoordinator` alle 60s *(Stand 2027-01-01: aus dem `TaskCoordinator` abgeleitet, 300s)*
 
 **Fehlende Entities:**
 - `sensor.kp_{plant}_pest_pressure` — Aktueller Befallsdruck (none/low/medium/high/critical) aus der letzten Inspektion. Wertvoller als der aggregierte `health_score` fuer gezielte Automationen.

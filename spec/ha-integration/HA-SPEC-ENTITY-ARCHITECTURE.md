@@ -180,6 +180,7 @@ def _slugify_key(key: str) -> str:
 |-----|----------------|-------------|
 | `tasks_due_today` | `tasks_due_today` | MEASUREMENT |
 | `tasks_overdue` | `tasks_overdue` | MEASUREMENT |
+| `task_suggestions` | `task_suggestions` | MEASUREMENT |
 | `next_watering` | `next_watering` | — |
 
 ### 3.6 Binary Sensors

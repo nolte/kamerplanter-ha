@@ -16,9 +16,9 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .coordinator import (
     IPM_ALERT_LEVELS,
-    KamerplanterAlertCoordinator,
     KamerplanterIpmCoordinator,
     KamerplanterLocationCoordinator,
+    KamerplanterTaskCoordinator,
     KamerplanterWeatherCoordinator,
 )
 from .entity import (
@@ -30,6 +30,7 @@ from .entity import (
     server_device_info,
     site_device_info,
 )
+from .helpers import overdue_tasks
 
 PARALLEL_UPDATES = 0  # CoordinatorEntity — no own polling
 
@@ -41,7 +42,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Kamerplanter binary sensor entities."""
     coordinators = entry.runtime_data.coordinators
-    alert_coordinator: KamerplanterAlertCoordinator = coordinators["alerts"]
+    task_coordinator: KamerplanterTaskCoordinator = coordinators["tasks"]
     plant_coordinator = coordinators["plants"]
     loc_coordinator: KamerplanterLocationCoordinator = coordinators["locations"]
     ipm_coordinator: KamerplanterIpmCoordinator | None = coordinators.get("ipm")
@@ -72,7 +73,7 @@ async def async_setup_entry(
             continue
         entities.append(
             PlantNeedsAttentionSensor(
-                alert_coordinator, entry, plant["key"], plant_device_info(entry, plant)
+                task_coordinator, entry, plant["key"], plant_device_info(entry, plant)
             )
         )
 
@@ -89,7 +90,7 @@ async def async_setup_entry(
                 dev = location_device_info(entry, loc)
                 entities.append(
                     LocationNeedsAttentionSensor(
-                        alert_coordinator, loc_coordinator, entry, loc_key, dev
+                        task_coordinator, loc_coordinator, entry, loc_key, dev
                     )
                 )
 
@@ -106,7 +107,7 @@ async def async_setup_entry(
 
     # Care overdue (server device) — true when at least one task is overdue (REQ-030)
     srv_dev = server_device_info(entry)
-    entities.append(CareOverdueSensor(alert_coordinator, entry, srv_dev))
+    entities.append(CareOverdueSensor(task_coordinator, entry, srv_dev))
 
     async_add_entities(entities)
 
@@ -119,7 +120,7 @@ class PlantNeedsAttentionSensor(KamerplanterEntity, RestoreEntity, BinarySensorE
 
     def __init__(
         self,
-        coordinator: KamerplanterAlertCoordinator,
+        coordinator: KamerplanterTaskCoordinator,
         entry: ConfigEntry,
         plant_key: str,
         device_info: DeviceInfo,
@@ -131,12 +132,10 @@ class PlantNeedsAttentionSensor(KamerplanterEntity, RestoreEntity, BinarySensorE
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        if self.coordinator.data:
-            self._attr_is_on = any(
-                a.get("plant_key") == self._plant_key for a in self.coordinator.data
-            )
-        else:
-            self._attr_is_on = False
+        self._attr_is_on = any(
+            task.get("plant_key") == self._plant_key
+            for task in overdue_tasks(self.coordinator.data)
+        )
         self.async_write_ha_state()
 
     async def async_added_to_hass(self) -> None:
@@ -161,13 +160,13 @@ class LocationNeedsAttentionSensor(
 
     def __init__(
         self,
-        alert_coordinator: KamerplanterAlertCoordinator,
+        task_coordinator: KamerplanterTaskCoordinator,
         loc_coordinator: KamerplanterLocationCoordinator,
         entry: ConfigEntry,
         location_key: str,
         device_info: DeviceInfo,
     ) -> None:
-        super().__init__(alert_coordinator, entry.entry_id, device_info)
+        super().__init__(task_coordinator, entry.entry_id, device_info)
         self._location_key = location_key
         self._loc_coordinator = loc_coordinator
         slug = _slugify_key(location_key)
@@ -191,15 +190,12 @@ class LocationNeedsAttentionSensor(
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        if self.coordinator.data:
-            plant_keys = self._get_location_plant_keys()
-            self._attr_is_on = any(
-                a.get("plant_key") in plant_keys
-                or a.get("location_key") == self._location_key
-                for a in self.coordinator.data
-            )
-        else:
-            self._attr_is_on = False
+        plant_keys = self._get_location_plant_keys()
+        self._attr_is_on = any(
+            task.get("plant_key") in plant_keys
+            or task.get("location_key") == self._location_key
+            for task in overdue_tasks(self.coordinator.data)
+        )
         self.async_write_ha_state()
 
     async def async_added_to_hass(self) -> None:
@@ -222,7 +218,7 @@ class CareOverdueSensor(KamerplanterEntity, RestoreEntity, BinarySensorEntity):
 
     def __init__(
         self,
-        coordinator: KamerplanterAlertCoordinator,
+        coordinator: KamerplanterTaskCoordinator,
         entry: ConfigEntry,
         device_info: DeviceInfo,
     ) -> None:
@@ -231,14 +227,9 @@ class CareOverdueSensor(KamerplanterEntity, RestoreEntity, BinarySensorEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        if self.coordinator.data:
-            self._attr_is_on = len(self.coordinator.data) > 0
-            self._attr_extra_state_attributes = {
-                "overdue_count": len(self.coordinator.data),
-            }
-        else:
-            self._attr_is_on = False
-            self._attr_extra_state_attributes = {"overdue_count": 0}
+        overdue_count = len(overdue_tasks(self.coordinator.data))
+        self._attr_is_on = overdue_count > 0
+        self._attr_extra_state_attributes = {"overdue_count": overdue_count}
         self.async_write_ha_state()
 
     async def async_added_to_hass(self) -> None:

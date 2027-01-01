@@ -134,8 +134,8 @@ def mock_api():
         api.async_get_current_user = AsyncMock(return_value=load_fixture("user_me.json"))
         api.async_get_tenants = AsyncMock(return_value=load_fixture("tenants.json"))
         api.async_get_plants = AsyncMock(return_value=load_fixture("plants.json"))
-        # Ein Aufruf fuer alle offenen Aufgaben (pending + in_progress). Task- und
-        # Alert-Coordinator lesen beide daraus; "ueberfaellig" leitet die Integration ab.
+        # Ein Aufruf fuer alle offenen Aufgaben (pending + in_progress);
+        # "ueberfaellig" leitet die Integration daraus ab.
         api.async_get_open_tasks = AsyncMock(return_value=load_fixture("tasks_pending.json"))
         api.async_get_tanks = AsyncMock(return_value=load_fixture("tanks.json"))
         api.async_get_plant_nutrient_plan = AsyncMock(return_value=load_fixture("nutrient_plan.json"))
@@ -239,7 +239,7 @@ async def test_reauth_flow_success(hass: HomeAssistant, mock_config_entry, mock_
 | `test_plant_coordinator_timeout` | API-Timeout → UpdateFailed |
 | `test_plant_coordinator_enrichment_failure` | Enrichment-Fehler → Plant trotzdem in Data |
 | `test_location_coordinator_update` | Erfolgreicher Location-Fetch |
-| `test_alert_coordinator_update` | Overdue-Tasks korrekt geladen |
+| `test_alert_entities_turn_at_the_first_poll_of_a_day` | Alert-Entities wechseln am neuen Tag trotz unveraenderter Backend-Daten |
 | `test_task_coordinator_update` | Pending-Tasks korrekt geladen |
 
 ---
@@ -290,6 +290,7 @@ async def test_diagnostics_redaction(hass, mock_config_entry) -> None:
 | `test_confirm_care_passes_the_task_key` | confirm_care reicht `task_key` weiter |
 | `test_confirm_care_not_due_names_the_date` | 422 `reminder_not_due` → uebersetzter Fehler mit Datum |
 | `test_confirm_care_by_plant` | confirm_care mit Pflanzen-Geraet oder -Entity |
+| `test_task_decision_request`, `test_task_decision_errors` | Vorschlag annehmen/verwerfen, Aufgabe wieder oeffnen; uebersetzte Fehler |
 | `test_snooze_care` | snooze_care mit Pflanzen-Geraet oder -Entity |
 | `test_care_input_errors` | Fehlende, doppelte und wirkungslose Angaben → `ServiceValidationError` |
 | `test_refresh_data` | refresh_data triggert Coordinator-Refresh |

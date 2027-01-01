@@ -337,8 +337,8 @@ def _reads(session: MagicMock) -> list[tuple[str, int]]:
 
 
 @pytest.mark.asyncio
-async def test_open_tasks_drop_suggested_tasks() -> None:
-    """Suggested tasks are proposals, not open work, and are filtered out."""
+async def test_open_tasks_include_suggested_tasks() -> None:
+    """The one read also supplies the suggestions; the coordinator splits them."""
     session = _task_session(
         [{"key": "a", "suggested": False}, {"key": "b", "suggested": True}],
         [{"key": "c"}],
@@ -346,7 +346,7 @@ async def test_open_tasks_drop_suggested_tasks() -> None:
 
     tasks = await _task_api(session).async_get_open_tasks()
 
-    assert [t["key"] for t in tasks] == ["a", "c"]
+    assert [t["key"] for t in tasks] == ["a", "b", "c"]
 
 
 @pytest.mark.asyncio
@@ -378,14 +378,14 @@ async def test_open_tasks_dedupe_task_started_between_reads() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["pending", "in_progress"])
-async def test_open_tasks_read_every_page_before_filtering(status: str) -> None:
-    """A full page triggers the next read; suggestions are filtered afterwards."""
-    listed = [{"key": f"s{i}", "suggested": True} for i in range(200)]
+async def test_open_tasks_read_every_page(status: str) -> None:
+    """A full page triggers the next read."""
+    listed = [{"key": f"k{i}"} for i in range(200)]
     session = _task_session(**{status: [*listed, {"key": "real"}]})
 
     tasks = await _task_api(session).async_get_open_tasks()
 
-    assert [t["key"] for t in tasks] == ["real"]
+    assert [t["key"] for t in tasks][199:] == ["k199", "real"]
     assert [r for r in _reads(session) if r[0] == status] == [
         (status, 0),
         (status, 200),

@@ -924,3 +924,25 @@ async def test_zeroconf_flow_only_keeps_well_formed_txt_values(
         result["flow_id"], user_input={CONF_API_KEY: "kp_test"}
     )
     assert result["data"].get(CONF_API_PATH) == api_path
+
+
+async def test_options_drop_the_former_alert_interval(hass: HomeAssistant) -> None:
+    """The option is not offered any more and does not survive a save."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_URL: "http://localhost:8000"},
+        options={"poll_interval_alerts": 30, "poll_interval_tasks": 600},
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    fields = {str(key) for key in result["data_schema"].schema}
+    assert "poll_interval_tasks" in fields
+    assert "poll_interval_alerts" not in fields
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"poll_interval_tasks": 120}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["poll_interval_tasks"] == 120
+    assert "poll_interval_alerts" not in entry.options

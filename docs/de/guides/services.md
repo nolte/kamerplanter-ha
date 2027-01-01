@@ -9,7 +9,7 @@ last_updated: 2027-01-01
 ---
 # Services
 
-Die Integration stellt 9 Services bereit. Nutze diese Services in Automationen, Scripts und der Entwicklerkonsole.
+Die Integration stellt 12 Services bereit. Nutze diese Services in Automationen, Scripts und der Entwicklerkonsole.
 
 !!! note "Entity-IDs sind Beispiele"
     Home Assistant bildet die Entity-IDs aus dem Gerätenamen und dem Namen der Entity in deiner HA-Sprache. Deine IDs weichen deshalb von den Beispielen ab. Wähle die Entity in der Entwicklerkonsole aus, statt die ID abzutippen.
@@ -234,9 +234,68 @@ data:
 
 ---
 
+## `kamerplanter.accept_task_suggestion`
+
+Macht aus einer von Kamerplanter vorgeschlagenen Aufgabe eine normale offene Aufgabe. Sie erscheint dann in der To-do-Liste und im Kalender. Den `task_key` jedes Vorschlags findest du im Attribut `suggestions` des [Sensors „Aufgabenvorschläge"](entities.md#server-sensoren).
+
+```yaml
+service: kamerplanter.accept_task_suggestion
+data:
+  # Beispiel-ID; nimmt den am frühesten fälligen Vorschlag
+  task_key: "{{ state_attr('sensor.kamerplanter_aufgabenvorschlage', 'suggestions')[0].task_key }}"
+```
+
+| Parameter | Pflicht | Beschreibung |
+|-----------|---------|-------------|
+| `task_key` | Ja | Key des Vorschlags |
+| `entry_id` | Nein | Bestimmte Instanz gezielt ansprechen (nur bei mehreren Instanzen nötig) |
+
+---
+
+## `kamerplanter.dismiss_task_suggestion`
+
+Schließt eine vorgeschlagene Aufgabe, ohne dass du sie erledigst. Kamerplanter markiert sie als übersprungen.
+
+```yaml
+service: kamerplanter.dismiss_task_suggestion
+data:
+  task_key: "task_20260321_abc123"
+  reason: "Morgen soll es regnen"
+```
+
+| Parameter | Pflicht | Beschreibung |
+|-----------|---------|-------------|
+| `task_key` | Ja | Key des Vorschlags |
+| `reason` | Nein | Warum du ihn verwirfst, bis zu 500 Zeichen. Kamerplanter speichert den Grund als Notiz der Aufgabe |
+| `entry_id` | Nein | Bestimmte Instanz gezielt ansprechen (nur bei mehreren Instanzen nötig) |
+
+---
+
+## `kamerplanter.reopen_task`
+
+Setzt eine erledigte oder übersprungene Aufgabe wieder auf offen. Die Integration kennt nur offene Aufgaben, den Key gibst du deshalb selbst an, zum Beispiel aus dem [Event `kamerplanter_task_completed`](entities.md#events). Ein verworfener Vorschlag kommt als Vorschlag zurück.
+
+```yaml
+service: kamerplanter.reopen_task
+data:
+  task_key: "task_20260321_abc123"
+  undo: true
+```
+
+| Parameter | Pflicht | Beschreibung |
+|-----------|---------|-------------|
+| `task_key` | Ja | Key der geschlossenen Aufgabe |
+| `undo` | Nein | Auch den Pflegeeintrag zurücknehmen, den das Erledigen erfasst hat (Standard: `false`) |
+| `entry_id` | Nein | Bestimmte Instanz gezielt ansprechen (nur bei mehreren Instanzen nötig) |
+
+!!! note "Wer das darf"
+    Diese drei Services brauchen in Kamerplanter mindestens die Rolle Grower. Mit `undo: true` hat das Konto, das die Aufgabe erledigt hat, zehn Minuten Zeit; ein Konto mit der Rolle Lead kann das jederzeit.
+
+---
+
 ## `kamerplanter.refresh_data`
 
-Erzwingt erneutes Polling aller 7 Coordinators. Nutze ihn nach manuellen Änderungen im Kamerplanter-Backend.
+Erzwingt erneutes Polling aller 6 Coordinators. Nutze ihn nach manuellen Änderungen im Kamerplanter-Backend.
 
 ```yaml
 service: kamerplanter.refresh_data

@@ -34,6 +34,7 @@
       "fill_level": { "default": "mdi:waves-arrow-up" },
       "tasks_due_today": { "default": "mdi:clipboard-check-outline" },
       "tasks_overdue": { "default": "mdi:clipboard-alert-outline" },
+      "task_suggestions": { "default": "mdi:lightbulb-on-outline" },
       "days_until_watering": { "default": "mdi:watering-can-outline" },
       "next_watering": { "default": "mdi:watering-can" },
       "pest_pressure": { "default": "mdi:bug" },
@@ -60,6 +61,9 @@
     "snooze_care": { "service": "mdi:bell-sleep" },
     "start_task": { "service": "mdi:play-circle-outline" },
     "complete_task": { "service": "mdi:check-circle-outline" },
-    "skip_task": { "service": "mdi:skip-next-circle-outline" }
+    "skip_task": { "service": "mdi:skip-next-circle-outline" },
+    "accept_task_suggestion": { "service": "mdi:lightbulb-on-outline" },
+    "dismiss_task_suggestion": { "service": "mdi:lightbulb-off-outline" },
+    "reopen_task": { "service": "mdi:restore" }
   }
 }

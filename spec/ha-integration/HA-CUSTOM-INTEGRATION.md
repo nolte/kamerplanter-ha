@@ -193,10 +193,9 @@ def entity_id(prefix: str, key: str, suffix: str) -> str:
 | `PlantCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/plants/` | Phase, Days in Phase, VPD Target, EC Target, Health Score, Karenz, Harvest Readiness |
 | `LocationCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/locations/` | Active Plants, Capacity, VPD Current |
 | `TankCoordinator` | 120s (2 min) | `GET /api/v1/t/{slug}/tanks/` + `GET /tanks/{id}/states/latest` | EC, pH, Fill Level, Water Temp |
-| `AlertCoordinator` | 60s (1 min) | `GET /api/v1/t/{slug}/tasks?status=pending` + `?status=in_progress`, gefiltert auf ueberfaellige Aufgaben (es gibt keinen `/alerts`- oder `/tasks/overdue`-Endpoint) | Needs Attention, Care Overdue, Tasks Overdue |
-| `TaskCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/tasks?status=pending` + `?status=in_progress` (ohne `suggested`) | Todo Items, Tasks Due Today, Next Watering, Aufgaben-Kalender |
+| `TaskCoordinator` | 300s (5 min) | `GET /api/v1/t/{slug}/tasks?status=pending` + `?status=in_progress` (Vorschlaege mit `suggested` getrennt; es gibt keinen `/alerts`-Endpoint, ueberfaellige Aufgaben leitet die Integration ab) | Todo Items, Tasks Due Today, Tasks Overdue, Task Suggestions, Next Watering, Needs Attention, Care Overdue, Aufgaben-Kalender |
 
-**Konfigurierbar:** Polling-Intervalle können in den Integrations-Optionen angepasst werden (Minimum: 30s für Alerts, 60s für Tanks, 120s für Plants/Locations/Tasks).
+**Konfigurierbar:** Polling-Intervalle können in den Integrations-Optionen angepasst werden (Minimum: 60s für Tanks, 120s für Plants/Locations/Tasks).
 
 **Fehlerbehandlung:**
 
@@ -212,7 +211,7 @@ class KamerplanterCoordinator(DataUpdateCoordinator):
             raise ConfigEntryAuthFailed("API-Key ungültig oder revoked")
 ```
 
-> **Zukünftiges Upgrade:** Bei Implementierung eines MQTT-Event-Bus im Kamerplanter-Backend können Alert- und Phase-Transition-Events per Push empfangen werden. Der `AlertCoordinator` wird dann durch einen MQTT-Listener ersetzt.
+> **Zukünftiges Upgrade:** Bei Implementierung eines MQTT-Event-Bus im Kamerplanter-Backend können Alert- und Phase-Transition-Events per Push empfangen werden. Ein MQTT-Listener ergänzt dann das Polling des `TaskCoordinator`.
 
 ### HA-005: HACS-Repository-Struktur
 
@@ -328,12 +327,11 @@ async def async_get_config_entry_diagnostics(hass, config_entry):
         "plant_count": len(coordinator.plants),
         "location_count": len(coordinator.locations),
         "tank_count": len(coordinator.tanks),
-        "active_alerts": len(coordinator.alerts),
+        "active_alerts": len(overdue_tasks(coordinator.tasks)),
         "pending_tasks": len(coordinator.tasks),
         "coordinator_update_intervals": {
             "plants": coordinator.plant_interval.total_seconds(),
             "tanks": coordinator.tank_interval.total_seconds(),
-            "alerts": coordinator.alert_interval.total_seconds(),
         },
         "last_successful_update": coordinator.last_update_success.isoformat(),
         "api_key_prefix": config_entry.data.get("api_key", "")[:8] + "...",
@@ -821,6 +819,8 @@ async def _async_register_services(hass):
 | `kamerplanter.clear_cache` | Lokalen Storage-Cache leeren und Daten neu laden |
 | `kamerplanter.fill_tank` | Tank-Befuellung mit automatischer Dosierungsaufloesung aus Naehrstoffplan |
 | `kamerplanter.water_channel` | Bewaesserung eines Ausbringkanals einer Pflanzeninstanz (erstellt Watering-Log) |
+| `kamerplanter.accept_task_suggestion` / `dismiss_task_suggestion` | Aufgabenvorschlag annehmen bzw. (mit optionalem `reason`) verwerfen |
+| `kamerplanter.reopen_task` | Erledigte oder uebersprungene Aufgabe wieder oeffnen, mit `undo` samt Pflegeeintrag |
 
 ---
 
@@ -953,7 +953,7 @@ async def _async_reload_entry(hass, entry):
 |--------|---------|-------------|
 | Polling-Intervall Plants | 300s | Aktualisierungsrate für Pflanzen-Entities |
 | Polling-Intervall Tanks | 120s | Aktualisierungsrate für Tank-Entities |
-| Polling-Intervall Alerts | 60s | Aktualisierungsrate für Alert-Entities |
+| Polling-Intervall Tasks | 300s | Aktualisierungsrate für Aufgaben- und Alert-Entities |
 | Entity-Auswahl | Alle | Welche Pflanzen/Locations/Tanks als Entities |
 
 **Selektiver Reload:** Bei Änderung des Polling-Intervalls wird nur `coordinator.update_interval` aktualisiert + `async_request_refresh()` statt vollständiger Reload.

@@ -47,7 +47,7 @@ All code MUST follow:
 3. **Entity IDs** — Never set `self.entity_id` manually; HA generates from `has_entity_name` + `translation_key`
 4. **Translations** — All strings via `strings.json` + `translations/`; icons via `icons.json`
 5. **DeviceInfo** — All devices link to server hub via `via_device`
-6. **Coordinator** — Separate coordinators for plants, locations, alerts, tasks with configurable intervals
+6. **Coordinator** — Separate coordinators for plants, locations, tasks with configurable intervals
 7. **Cards** — Entity-change-detection mandatory; no `set hass()` without diff check
 
 ## Development Workflow

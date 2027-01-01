@@ -37,10 +37,10 @@ flowchart LR
 - :bell: **Care reminders** — binary sensors for overdue care, events for actionable notifications
 - :snowflake: **Frost warning** — proactive per-site frost forecast as a binary sensor
 - :art: **5 custom Lovelace cards** — plant, mix, tank, care, houseplant card (auto-registered)
-- :gear: **9 services** — fill tank, water channel, confirm/snooze care, start/complete/skip task, refresh data, clear cache
+- :gear: **12 services** — fill tank, water channel, confirm/snooze care, start/complete/skip/reopen task, accept/dismiss task suggestions, refresh data, clear cache
 
-!!! info "7 independent coordinators"
-    The integration uses **7 separate coordinators** (Plant, Location, Run, Alert, Task, IPM (Integrated Pest Management), Weather) with independent polling intervals. Time-critical alerts arrive faster than master data.
+!!! info "6 independent coordinators"
+    The integration uses **6 separate coordinators** (Plant, Location, Run, Task, IPM (Integrated Pest Management), Weather) with independent polling intervals. Pest data arrives faster than master data.
 
 ## Next Steps
 

@@ -52,7 +52,7 @@ custom_components/kamerplanter/
 │   ├── __init__.py              # async_setup_entry, async_unload_entry, Services
 │   ├── api.py                   # REST-Client (KamerplanterApi dataclass)
 │   ├── config_flow.py           # ConfigFlow + OptionsFlow + ReauthFlow + ReconfigureFlow
-│   ├── coordinator.py           # DataUpdateCoordinators (5 Stueck)
+│   ├── coordinator.py           # DataUpdateCoordinators (6 Stueck)
 │   ├── entity.py                # ★ Base Entity (KamerplanterEntity) + DeviceInfo-Helper
 │   ├── sensor.py                # Sensor-Entities via EntityDescription
 │   ├── binary_sensor.py         # Binary-Sensor-Entities
@@ -387,7 +387,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
         "data": {
           "poll_interval_plants": "Plants polling interval (seconds)",
           "poll_interval_locations": "Locations polling interval (seconds)",
-          "poll_interval_alerts": "Alerts polling interval (seconds)",
           "poll_interval_tasks": "Tasks polling interval (seconds)"
         }
       }
@@ -432,6 +431,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
       "fill_level": { "name": "Fill Level" },
       "tasks_due_today": { "name": "Tasks Due Today" },
       "tasks_overdue": { "name": "Tasks Overdue" },
+      "task_suggestions": { "name": "Task Suggestions" },
       "next_watering": { "name": "Next Watering" }
     },
     "binary_sensor": {
@@ -489,7 +489,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 }
 ```
 
-Das Beispiel ist ein Auszug. Die Integration registriert 9 Services: `refresh_data`, `clear_cache`, `fill_tank`, `water_channel`, `confirm_care`, `snooze_care`, `start_task`, `complete_task` und `skip_task`. Jeder Service und jedes Feld aus `services.yaml` braucht einen Eintrag in `strings.json`.
+Das Beispiel ist ein Auszug. Die Integration registriert 12 Services: `refresh_data`, `clear_cache`, `fill_tank`, `water_channel`, `confirm_care`, `snooze_care`, `start_task`, `complete_task`, `skip_task`, `accept_task_suggestion`, `dismiss_task_suggestion` und `reopen_task`. Jeder Service und jedes Feld aus `services.yaml` braucht einen Eintrag in `strings.json`.
 
 ### 7.2 icons.json
 
@@ -527,6 +527,7 @@ Das Beispiel ist ein Auszug. Die Integration registriert 9 Services: `refresh_da
       "fill_level": { "default": "mdi:waves-arrow-up" },
       "tasks_due_today": { "default": "mdi:clipboard-check-outline" },
       "tasks_overdue": { "default": "mdi:clipboard-alert-outline" },
+      "task_suggestions": { "default": "mdi:lightbulb-on-outline" },
       "next_watering": { "default": "mdi:watering-can" }
     },
     "binary_sensor": {
@@ -549,7 +550,10 @@ Das Beispiel ist ein Auszug. Die Integration registriert 9 Services: `refresh_da
     "snooze_care": { "service": "mdi:bell-sleep" },
     "start_task": { "service": "mdi:play-circle-outline" },
     "complete_task": { "service": "mdi:check-circle-outline" },
-    "skip_task": { "service": "mdi:skip-next-circle-outline" }
+    "skip_task": { "service": "mdi:skip-next-circle-outline" },
+    "accept_task_suggestion": { "service": "mdi:lightbulb-on-outline" },
+    "dismiss_task_suggestion": { "service": "mdi:lightbulb-off-outline" },
+    "reopen_task": { "service": "mdi:restore" }
   }
 }
 ```

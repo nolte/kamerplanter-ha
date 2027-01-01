@@ -124,6 +124,15 @@ def test_service_errors_are_translated(name) -> None:
         "care_plant_required": set(),
         "care_plant_not_found": {"target"},
         "plant_care_failed": {"plant", "error"},
+        "task_not_a_suggestion": {"task"},
+        "task_conflict": {"task", "error"},
+        "task_not_closed": {"task", "error"},
+        "task_not_found": {"task"},
+        "task_action_unsupported": set(),
+        "task_action_forbidden": set(),
+        "task_undo_forbidden": {"task"},
+        "task_outcome_unknown": {"task", "error"},
+        "task_action_failed": {"task", "error"},
     }
     for key, placeholders in expected.items():
         message = exceptions[key]["message"]
@@ -155,7 +164,13 @@ def test_every_service_field_is_translated(name) -> None:
     """services.yaml and the texts name the same services and fields."""
     texts = _load(name)["services"]
     services = yaml.safe_load((_BASE / "services.yaml").read_text())
-    for service in ("confirm_care", "snooze_care"):
+    for service in (
+        "confirm_care",
+        "snooze_care",
+        "accept_task_suggestion",
+        "dismiss_task_suggestion",
+        "reopen_task",
+    ):
         assert set(texts[service]["fields"]) == set(services[service]["fields"])
         assert service in _load("icons.json")["services"]
 

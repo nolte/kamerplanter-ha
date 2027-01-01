@@ -4,7 +4,7 @@ audience:
   - maintainers
 content_mode: explanation
 track: developer-docs
-last_updated: 2026-12-27
+last_updated: 2027-01-01
 ---
 # Architektur
 
@@ -17,20 +17,20 @@ flowchart TB
         API --> C1["Plant Coordinator"]
         API --> C2["Location Coordinator"]
         API --> C3["Run Coordinator"]
-        API --> C4["Alert Coordinator"]
-        API --> C5["Task Coordinator"]
-        API --> C6["IPM Coordinator"]
-        API --> C7["Weather Coordinator"]
+        API --> C4["Task Coordinator"]
+        API --> C5["IPM Coordinator"]
+        API --> C6["Weather Coordinator"]
         C1 --> S["Sensors\nsensor.py"]
         C1 --> BS["Binary Sensors\nbinary_sensor.py"]
         C2 --> S
         C3 --> S
+        C4 --> S
         C4 --> BS
-        C6 --> S
+        C5 --> S
+        C5 --> BS
         C6 --> BS
-        C7 --> BS
-        C5 --> CAL["Calendar\ncalendar.py"]
-        C5 --> TODO["Todo\ntodo.py"]
+        C4 --> CAL["Calendar\ncalendar.py"]
+        C4 --> TODO["Todo\ntodo.py"]
         S --> CARDS["Lovelace Cards\nwww/*.js"]
     end
     API -->|REST API| KP["Kamerplanter Backend"]
@@ -56,27 +56,26 @@ Die Daten fließen in eine Richtung. Die Kette hat vier Stufen:
 
 ### Coordinators (`coordinator.py`)
 
-Sieben `DataUpdateCoordinator`-Instanzen, jede mit eigenem Intervall. Der Coordinator ist [HAs eingebauter Polling-Manager](https://developers.home-assistant.io/docs/integration_fetching_data/):
+Sechs `DataUpdateCoordinator`-Instanzen, jede mit eigenem Intervall. Der Coordinator ist [HAs eingebauter Polling-Manager](https://developers.home-assistant.io/docs/integration_fetching_data/):
 
 | Coordinator | Daten | Standard-Intervall |
 |-------------|-------|-------------------|
 | **Plant** | Pflanzen, Phasen, Dosierungen | 300s |
 | **Location** | Standorte, Tanks, Füllstände | 300s |
 | **Run** | Pflanzdurchläufe, Run-Status, Pflanzenanzahl | 300s |
-| **Alert** | Überfällige Aufgaben | 60s |
-| **Task** | Offene Aufgaben (anstehend und begonnen) | 300s |
+| **Task** | Offene Aufgaben (anstehend und begonnen), auch die überfälligen | 300s |
 | **IPM** (Integrierter Pflanzenschutz) | Schädlingsdruck, Karenz (Wartezeit vor der Ernte), Erntesicherheit | 120s |
 | **Weather** | Frostvorhersage pro Standort | 1800s |
 
-!!! info "Warum 7 Coordinators?"
-    Die Coordinators sind getrennt. So fragt die Integration zeitkritische Alerts (60s) häufiger ab als Stammdaten (300s). Jeder Coordinator hat einen eigenen Fehler-Counter und eine eigene Recovery.
+!!! info "Warum 6 Coordinators?"
+    Die Coordinators sind getrennt. So fragt die Integration Schädlingsdaten (120s) häufiger und die Wettervorhersage (1800s) seltener ab als Stammdaten (300s). Jeder Coordinator hat einen eigenen Fehler-Counter und eine eigene Recovery.
 
 ### Entity-Plattformen
 
 | Datei | Plattform | Entities | Coordinators |
 |-------|-----------|----------|----------------|
-| `sensor.py` | `sensor` | Pflanzen, Runs, Standorte, Tanks, Server | Plant, Location, Run, IPM |
-| `binary_sensor.py` | `binary_sensor` | Attention, Care, Erntefreigabe, Schädlingsalarm, Frost | Alert, IPM, Weather |
+| `sensor.py` | `sensor` | Pflanzen, Runs, Standorte, Tanks, Server | Plant, Location, Run, Task, IPM |
+| `binary_sensor.py` | `binary_sensor` | Attention, Care, Erntefreigabe, Schädlingsalarm, Frost | Task, IPM, Weather |
 | `calendar.py` | `calendar` | Phasen, Aufgaben | Plant, Task |
 | `todo.py` | `todo` | Aufgabenliste | Task |
 | `button.py` | `button` | Refresh All | — |
