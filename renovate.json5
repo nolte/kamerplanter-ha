@@ -6,6 +6,8 @@
   separateMajorMinor: true,
   separateMinorPatch: false,
   packageRules: [
+    // nolte/gh-plumbing stays out of both github-actions groups: these rules run
+    // after the shared preset and would override its "no group, no automerge" rule.
     {
       groupName: 'github-actions',
       matchManagers: [
@@ -16,6 +18,9 @@
         'patch',
         'digest',
       ],
+      matchPackageNames: [
+        '!nolte/gh-plumbing',
+      ],
       automerge: true,
     },
     {
@@ -25,6 +30,9 @@
       ],
       matchUpdateTypes: [
         'major',
+      ],
+      matchPackageNames: [
+        '!nolte/gh-plumbing',
       ],
     },
     {
