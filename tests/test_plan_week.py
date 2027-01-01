@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.kamerplanter.coordinator import (
     KamerplanterLocationCoordinator,
@@ -24,7 +25,7 @@ from custom_components.kamerplanter.sensor import (
     PlantPhaseTimelineSensor,
 )
 
-from .test_backend_contract import Backend, _api, _entry
+from .test_backend_contract import UNKNOWN_ROUTE, Backend, _api, _entry
 
 
 def _phase(order: int, name: str, start: int, end: int) -> dict[str, Any]:
@@ -52,6 +53,9 @@ PLAN = [
 ]
 # Neighbouring phases share their boundary week, as in part of the seed data.
 SHARED = [_phase(1, "seedling", 1, 4), _phase(2, "vegetative", 4, 8)]
+
+
+DOSAGES = [{"product_name": "CalMag", "ml_per_liter": 0.5}]
 
 
 def _days_ago(days: int) -> str:
@@ -97,19 +101,33 @@ def test_phase_entry_weeks() -> None:
     assert phase_entry_weeks({"phase_name": "seedling"}) == 0
 
 
-# --- plant path --------------------------------------------------------------
+# --- plant path, backend up to 0.6.1 -----------------------------------------
 
 
-def _plant_backend(
-    entries: list[dict[str, Any]], plan: dict[str, Any] | None = None, **plant: Any
-) -> Backend:
+def _week_required(body: Any) -> Any:
+    """Answer a dosage route as backend 0.6.1: no week, no answer."""
+
+    def answer(params: dict[str, Any]) -> tuple[int, Any]:
+        if "current_week" in params:
+            return 200, body
+        return 422, {
+            "error_code": "VALIDATION_ERROR",
+            "message": "The input data is invalid.",
+        }
+
+    return answer
+
+
+def _plant_backend(entries: list[dict[str, Any]], **plant: Any) -> Backend:
     backend = Backend(plant_instances=[{"key": "p1", **plant}])
     prefix = "plant-instances/p1"
     backend.answers = {
-        f"{prefix}/nutrient-plan": (200, {"key": "plan", **(plan or {})}),
+        f"{prefix}/nutrient-plan": (200, {"key": "plan"}),
         "nutrient-plans/plan/entries": (200, entries),
-        f"{prefix}/current-dosages": (200, {"entry_key": "e3", "channels": []}),
-        f"{prefix}/active-channels": (200, []),
+        f"{prefix}/current-dosages": _week_required(
+            {"entry_key": "e3", "channels": []}
+        ),
+        f"{prefix}/active-channels": _week_required([]),
     }
     return backend
 
@@ -188,22 +206,57 @@ async def test_plant_week_without_phase_match(
     ) == (week, week)
 
 
-async def test_seasonal_plan_sends_calendar_week(
+async def test_seasonal_plan_counts_from_the_phase_too(
     hass: HomeAssistant, freezer: Any
 ) -> None:
+    """The backend does not know calendar weeks; the ISO week was wrong there."""
     freezer.move_to("2026-05-20T12:00:00Z")  # ISO week 21
     backend = _plant_backend(
         PLAN,
-        {"cycle_restart_from_sequence": 1},
         current_phase="vegetative",
         current_phase_started_at="2026-05-18T00:00:00Z",
+    )
+    backend.answers["plant-instances/p1/nutrient-plan"] = (
+        200,
+        {"key": "plan", "cycle_restart_from_sequence": 1},
     )
 
     await KamerplanterPlantCoordinator(
         hass, _entry(), _api(backend)
     )._async_update_data()
 
-    assert _sent_weeks(backend, "plant-instances/p1")["current-dosages"] == 21
+    assert _sent_weeks(backend, "plant-instances/p1")["current-dosages"] == 5
+
+
+async def test_old_backend_is_asked_for_the_week_only_once(
+    hass: HomeAssistant,
+) -> None:
+    """Until an update fails, as it does while the backend is being upgraded."""
+    backend = _plant_backend(PLAN, current_phase="vegetative")
+    coordinator = KamerplanterPlantCoordinator(hass, _entry(), _api(backend))
+
+    def asked() -> list[Any]:
+        weeks = [
+            params.get("current_week")
+            for name, params in backend.requests
+            if name.endswith("current-dosages")
+        ]
+        backend.requests.clear()
+        return weeks
+
+    await coordinator._async_update_data()
+    assert asked() == [None, 5]
+    await coordinator._async_update_data()
+    assert asked() == [5]
+
+    backend.refuse = (503, {})
+    with pytest.raises(UpdateFailed):
+        await coordinator._async_update_data()
+    backend.refuse = None
+    backend.answers["plant-instances/p1/current-dosages"] = (200, _server(3, 7))
+    [plant] = await coordinator._async_update_data()
+    assert asked() == [None]
+    assert plant["_current_week"] == 7
 
 
 async def test_plant_without_plan_asks_for_no_dosages(hass: HomeAssistant) -> None:
@@ -243,9 +296,8 @@ async def _channel_attrs(
 ) -> dict[str, Any]:
     """Attributes of a plant's channel sensor for a current-dosages channel."""
     backend = _plant_backend(PLAN, **plant)
-    backend.answers["plant-instances/p1/current-dosages"] = (
-        200,
-        {"entry_key": "e3", "channels": [channel]},
+    backend.answers["plant-instances/p1/current-dosages"] = _week_required(
+        {"entry_key": "e3", "channels": [channel]}
     )
     coordinator = KamerplanterPlantCoordinator(hass, _entry(), _api(backend))
     coordinator.data = await coordinator._async_update_data()
@@ -258,9 +310,6 @@ async def _channel_attrs(
     # Unchanged data notifies nobody, so the first state must be complete.
     assert sensor.extra_state_attributes == initial
     return initial
-
-
-DOSAGES = [{"product_name": "CalMag", "ml_per_liter": 0.5}]
 
 
 async def test_plant_channel_exposes_week_and_volume(hass: HomeAssistant) -> None:
@@ -325,6 +374,106 @@ async def test_inactive_plant_channel_has_no_dosages(hass: HomeAssistant) -> Non
     }
 
 
+# --- plant path, backend that derives the week -------------------------------
+
+
+def _server(order: int, week: int, **values: Any) -> dict[str, Any]:
+    """A current-dosages answer for an entry of PLAN."""
+    entry = PLAN[order - 1]
+    return {
+        "plan_key": "plan",
+        "plan_name": "Plan",
+        "entry_key": entry["key"],
+        "phase_name": entry["phase_name"],
+        "week_start": entry["week_start"],
+        "week_end": entry["week_end"],
+        "plan_week": week,
+        "time_base": "from_planting",
+        "matched_by": "phase",
+        "phase_overrun": False,
+        "overrun_weeks": 0,
+        "channels": [
+            {"channel_id": "drench", "label": "Can", "dosages": DOSAGES},
+        ],
+        **values,
+    }
+
+
+NO_ENTRY = {"message": "No plan or matching entry found", "reason": "no_matching_entry"}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # An overrun keeps the entry; the local rule would be at week 9, flowering.
+        _server(3, 9, phase_overrun=True, overrun_weeks=2),
+        # The calendar decides, not the phase the plant is in.
+        _server(2, 21, time_base="calendar_year", matched_by="week"),
+    ],
+)
+async def test_plant_takes_week_and_entry_from_the_backend(
+    hass: HomeAssistant, answer: dict[str, Any]
+) -> None:
+    backend = _plant_backend(
+        PLAN, current_phase="vegetative", current_phase_started_at=_days_ago(28)
+    )
+    backend.answers["plant-instances/p1/current-dosages"] = (200, answer)
+    backend.answers["plant-instances/p1/active-channels"] = (200, answer["channels"])
+    coordinator = KamerplanterPlantCoordinator(hass, _entry(), _api(backend))
+    coordinator.data = await coordinator._async_update_data()
+
+    assert _sent_weeks(backend, "plant-instances/p1") == {
+        "current-dosages": None,
+        "active-channels": None,
+    }
+    assert len(coordinator.data[0]["_active_channels"]) == 1
+    sensor = PlantChannelSensor(
+        coordinator, _entry(), "p1", MagicMock(), "drench", "Can"
+    )
+    assert sensor.extra_state_attributes["current_week"] == answer["plan_week"]
+    # The volume is the one of the entry the backend named.
+    volume = float(answer["entry_key"].removeprefix("e"))
+    assert sensor.extra_state_attributes["volume_liters"] == volume
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "logged"),
+    [
+        (200, NO_ENTRY, False),
+        (200, {**NO_ENTRY, "reason": "no_plan"}, False),
+        (500, {}, True),
+        (401, {}, True),
+        (404, {"error_code": "ENTITY_NOT_FOUND", "message": "not found"}, True),
+        (200, None, True),
+    ],
+)
+async def test_no_local_guess_without_an_entry_from_the_backend(
+    hass: HomeAssistant, caplog: Any, status: int, body: Any, logged: bool
+) -> None:
+    """Neither "nothing applies" nor a failure means that the backend is too old."""
+    plant_backend = _plant_backend(PLAN, current_phase="vegetative")
+    plant_backend.answers["plant-instances/p1/current-dosages"] = (status, body)
+    run_backend = _run_backend(PLAN, "vegetative", _days_ago(7))
+    run_backend.answers["planting-runs/r1/current-dosages"] = (status, body)
+
+    for cls, backend in (
+        (KamerplanterPlantCoordinator, plant_backend),
+        (KamerplanterRunCoordinator, run_backend),
+    ):
+        caplog.clear()
+        coordinator = cls(hass, _entry(), _api(backend))
+        for _ in range(2):
+            [resource] = await coordinator._async_update_data()
+            assert "_current_week" not in resource
+            # Not unset for a run, which would stand for all entries.
+            assert not resource.get("_current_dosages")
+            assert resource.get("_current_phase_entries", []) == []
+        asked = [p for n, p in backend.requests if n.endswith("current-dosages")]
+        assert asked == [{}, {}]
+        assert caplog.text.count("Could not read the current dosages") == logged
+    assert "_current_phase_entries" in resource
+
+
 # --- run path ----------------------------------------------------------------
 
 
@@ -350,7 +499,7 @@ def _run_backend(
                 }
             ],
         ),
-        "planting-runs/r1/active-channels": (200, []),
+        "planting-runs/r1/current-dosages": (404, UNKNOWN_ROUTE),
     }
     return backend
 
@@ -381,28 +530,50 @@ async def test_run_week_and_entry(
         hass, _entry(), _api(backend)
     )._async_update_data()
 
-    assert _sent_weeks(backend, "planting-runs/r1") == {"active-channels": week}
     assert run["_current_week"] == week
     assert [e["key"] for e in run["_current_phase_entries"]] == [entry]
 
 
-async def test_run_without_phase_start_leaves_the_week_to_the_backend(
+async def test_run_without_phase_start_is_in_the_first_week_of_the_phase(
     hass: HomeAssistant,
 ) -> None:
+    """As for a plant."""
     backend = _run_backend(PLAN, "seedling", None)
 
     [run] = await KamerplanterRunCoordinator(
         hass, _entry(), _api(backend)
     )._async_update_data()
 
-    assert _sent_weeks(backend, "planting-runs/r1") == {"active-channels": None}
-    assert "_current_week" not in run
-    assert "_current_phase_entries" not in run
+    assert run["_current_week"] == 2
+    assert [e["key"] for e in run["_current_phase_entries"]] == ["e2"]
 
 
-async def test_location_run_shows_the_same_entry(hass: HomeAssistant) -> None:
+async def test_run_takes_week_and_entry_from_the_backend(hass: HomeAssistant) -> None:
+    backend = _run_backend(PLAN, "vegetative", _days_ago(28))
+    backend.answers["planting-runs/r1/current-dosages"] = (
+        200,
+        _server(2, 21, time_base="calendar_year", matched_by="week"),
+    )
+
+    [run] = await KamerplanterRunCoordinator(
+        hass, _entry(), _api(backend)
+    )._async_update_data()
+
+    assert _sent_weeks(backend, "planting-runs/r1") == {"current-dosages": None}
+    assert run["_current_week"] == 21
+    assert [e["key"] for e in run["_current_phase_entries"]] == ["e2"]
+
+
+@pytest.mark.parametrize(
+    "answer", [(404, UNKNOWN_ROUTE), (200, _server(2, 4))], ids=["0.6.1", "current"]
+)
+async def test_location_run_shows_the_same_entry(
+    hass: HomeAssistant, answer: tuple[int, Any]
+) -> None:
     """The primary run of a location follows the same rule as the run itself."""
-    api = _api(_run_backend(PLAN, "seedling", _days_ago(14)))
+    backend = _run_backend(PLAN, "seedling", _days_ago(14))
+    backend.answers["planting-runs/r1/current-dosages"] = answer
+    api = _api(backend)
 
     async def locations() -> list[dict[str, Any]]:
         return [{"key": "l1"}]

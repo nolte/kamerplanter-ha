@@ -139,7 +139,7 @@ async def _enrich_plant(self, plant: dict[str, Any]) -> None:
     """Enrich a single plant with nutrient plan, dosages, and history."""
     key = plant["key"]
 
-    # Nutrient plan + Phase Entries (fuer die Plan-Woche benoetigt)
+    # Nutrient plan + Phase Entries (fuer Fortschritt und Kanalvolumen benoetigt)
     try:
         plan = await self.api.async_get_plant_nutrient_plan(key)
         plant["_nutrient_plan"] = plan
@@ -149,26 +149,25 @@ async def _enrich_plant(self, plant: dict[str, Any]) -> None:
         plant["_nutrient_plan"] = None
 
     # Current dosages (nur wenn Plan vorhanden)
-    # Die Woche ist die Woche des PLANS, wie sie die Backend-Engine liest:
-    # week_start des Phase-Eintrags + Wochen in der Phase. Nicht die Wochen seit
-    # current_phase_started_at. Hat der Plan keinen Eintrag fuer die Phase,
-    # bleiben nur die Wochen seit planted_on.
+    # Die Plan-Woche leitet das Backend ab; current_week wird NICHT gesendet, weil
+    # ein gesendeter Wert die Ableitung (Phasenueberlauf, Zyklus, calendar_year)
+    # uebersteuert. _async_server_dosages liefert None nur, wenn das Backend dafuer
+    # zu alt ist (<= 0.6.1: 422 ohne current_week, am Run fehlt die Route, oder
+    # Antwort ohne plan_week). "Kein Eintrag" und Fehler liefern {} und sind KEIN
+    # Grund fuer die lokale Rechnung.
     plan = plant.get("_nutrient_plan")
     if plan:
-        week = _calc_plan_week(
-            plan,
-            plan.get("phase_entries", []),
-            plant.get("current_phase"),
-            plant.get("current_phase_started_at"),
+        week = None
+        dosages = await self._async_server_dosages(
+            key, lambda: self.api.async_get_plant_current_dosages(key)
         )
-        if week is not None:
-            plant["_current_week"] = week
-        else:
-            week = _calc_current_week(plant.get("planted_on"))
-        try:
-            plant["_current_dosages"] = await self.api.async_get_plant_current_dosages(key, week)
-        except Exception:
-            plant["_current_dosages"] = None
+        if dosages is None:
+            # Lokal: week_start des Phase-Eintrags + Wochen in der Phase, auch bei
+            # saisonalen Plaenen (keine ISO-Woche).
+            week, dosages = await self._async_local_dosages(plant, plan)
+        elif dosages:
+            plant["_current_week"] = dosages["plan_week"]
+        plant["_current_dosages"] = dosages or None
         try:
             plant["_active_channels"] = await self.api.async_get_plant_active_channels(key, week)
         except Exception:

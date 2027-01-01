@@ -58,7 +58,9 @@ async def test_run_coordinator_skips_run_without_key(hass) -> None:
     api.async_get_fertilizers = AsyncMock(return_value=[])
     api.async_get_run_nutrient_plan = AsyncMock(return_value=None)
     api.async_get_run_phase_timeline = AsyncMock(return_value=[])
-    api.async_get_run_active_channels = AsyncMock(return_value=[])
+    api.async_get_run_current_dosages = AsyncMock(
+        return_value={"message": "none", "reason": "no_plan"}
+    )
     api.async_get_run_watering_schedule = AsyncMock(return_value=None)
 
     entry = MagicMock()

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlsplit
 
 import pytest
+from aiohttp import ClientResponseError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
@@ -61,6 +62,9 @@ ROLE_DENIED = {
     "message": "Requires at least grower role.",
 }
 
+# The web framework's answer to a path without a route.
+UNKNOWN_ROUTE = {"detail": "Not Found"}
+
 Answer = tuple[int, Any]
 
 
@@ -68,13 +72,14 @@ class Backend:
     """A minimal backend behind an aiohttp-like session.
 
     ``rows`` holds the list routes, paged as in the backend's
-    ``get_pagination``. ``answers`` overrides a path below the tenant prefix;
+    ``get_pagination``. ``answers`` overrides a path below the tenant prefix, as
+    an answer or a function of the query;
     ``refuse`` answers every request.
     """
 
     def __init__(self, **rows: list[dict[str, Any]]) -> None:
         self.rows = {name.replace("_", "-"): data for name, data in rows.items()}
-        self.answers: dict[str, Answer] = {}
+        self.answers: dict[str, Answer | Callable[[dict[str, Any]], Answer]] = {}
         self.refuse: Answer | None = None
         self.requests: list[tuple[str, dict[str, Any]]] = []
         self.on_request: Callable[[], None] = lambda: None
@@ -84,7 +89,8 @@ class Backend:
             return self.refuse
         name = path.removeprefix(PREFIX)
         if name in self.answers:
-            return self.answers[name]
+            answer = self.answers[name]
+            return answer(params) if callable(answer) else answer
         if name in LISTS:
             assert 1 <= params.get("limit", 50) <= 200  # above: HTTP 422
             start = params.get("offset", 0)
@@ -100,6 +106,10 @@ class Backend:
         self.on_request()
         response = MagicMock(status=status)
         response.json = AsyncMock(return_value=body)
+        if status >= 400:
+            response.raise_for_status.side_effect = ClientResponseError(
+                MagicMock(), (), status=status
+            )
         context = MagicMock()
         context.__aenter__ = AsyncMock(return_value=response)
         context.__aexit__ = AsyncMock(return_value=None)
