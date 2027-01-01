@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -12,6 +14,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.kamerplanter.const import DOMAIN
+from custom_components.kamerplanter.helpers import normalize_maintenance
 
 from .test_backend_contract import UNKNOWN_ROUTE, Backend, _entry
 
@@ -242,4 +245,116 @@ async def test_unpublished_tanks_cost_no_request(hass: HomeAssistant) -> None:
     await _poll(hass, entry)
     assert DUE_ROUTE not in [path for path, _ in backend.requests]
     assert _state(hass, entry, "t2_problem") is None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_growing_values_are_no_change(hass: HomeAssistant) -> None:
+    """The age of the solution and the days until a date move with every read."""
+    reads = 0
+
+    def alerts(_params: Any) -> Any:
+        nonlocal reads
+        reads += 1
+        age = 12.31 + reads * 0.0035  # 5 minutes
+        message = f"Solution age {age:.1f}d exceeds mineral limit 10.0d"
+        return 200, [_alert("medium", type="solution_age", value=age, message=message)]
+
+    def due(_params: Any) -> Any:
+        # Only the later step crosses a rounding boundary.
+        return 200, [
+            _due("t1", "cleaning", 3, next_due="2099-01-01T00:00:00+00:00"),
+            _due(
+                "t1", "filter_change", 9 - reads / 10, next_due="2099-02-01T00:00:00Z"
+            ),
+        ]
+
+    backend = _backend(**{"tanks/t1/alerts": alerts, DUE_ROUTE: due})
+    entry = await _setup(hass, backend)
+    before = _state(hass, entry, "t1_problem")
+    assert before.attributes["alerts"][0]["value"] == 12.3
+    notified = MagicMock()
+    entry.runtime_data.coordinators["locations"].async_add_listener(notified)
+
+    for _ in range(3):
+        await _poll(hass, entry)
+
+    assert reads == 4
+    notified.assert_not_called()
+    assert _state(hass, entry, "t1_problem").last_reported == before.last_reported
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+NOW = datetime(2026, 5, 5, 9, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("offset", "values", "never"),
+    [
+        (timedelta(minutes=-4), {}, True),
+        (timedelta(minutes=4), {}, True),
+        (timedelta(minutes=-6), {}, False),
+        (timedelta(minutes=6), {}, False),
+        (timedelta(0), {"status": "overdue"}, False),
+        (timedelta(0), {"days_until": 0.1}, False),
+        (timedelta(days=2), {"days_until": 2.0}, False),
+    ],
+)
+def test_time_of_the_request_is_no_date(
+    offset: timedelta, values: dict[str, Any], never: bool
+) -> None:
+    """Also when the clocks differ, and without touching a real date."""
+    sent = {"next_due": (NOW + offset).isoformat(), "days_until": 0.0}
+    step = {"tank_key": "t1", "schedule_key": "s", "status": "due_soon", **sent}
+    step |= values
+    original = dict(step)
+    normalize_maintenance([step], NOW, set())
+    assert (step["status"] == "never_performed") is never
+    if never:
+        assert step["next_due"] is None
+        assert step["days_until"] is None
+    else:
+        assert step == original
+
+
+async def test_real_date_stays_when_it_comes_due(hass: HomeAssistant) -> None:
+    """It was in the previous answer already, unlike the time of a request."""
+    due = _due("t1", "cleaning", 0.04, days_until=0.1, status="due_soon")
+    backend = _backend(**{DUE_ROUTE: lambda _params: (200, [dict(due)])})
+    entry = await _setup(hass, backend)
+    due["next_due"] = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
+    due["days_until"] = 0.1
+    await _poll(hass, entry)
+    due["days_until"] = 0.0
+    for _ in range(2):
+        await _poll(hass, entry)
+        state = _state(hass, entry, "t1_next_maintenance")
+        assert state.state != "unknown"
+        assert state.attributes["status"] == "due_soon"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_hanging_alerts_leave_the_locations_available(
+    hass: HomeAssistant,
+) -> None:
+    """Even when giving up takes longer than the budget of the other reads."""
+    entry = await _setup(hass, _backend())
+    coordinator = entry.runtime_data.coordinators["locations"]
+
+    async def hang(_key: str) -> Any:
+        await asyncio.Event().wait()
+
+    short = SimpleNamespace(
+        gather=asyncio.gather,
+        timeout=lambda seconds: asyncio.timeout({30: 0.2, 10: 0.4}[seconds]),
+    )
+    with (
+        patch("custom_components.kamerplanter.coordinator.asyncio", short),
+        patch.object(coordinator.api, "async_get_tank_alerts", hang),
+    ):
+        await _poll(hass, entry)
+
+    assert coordinator.last_update_success
+    assert _state(hass, entry, "l1_location_type").state != "unavailable"
+    assert _state(hass, entry, "t1_volume").state == "50"
+    assert _state(hass, entry, "t1_problem").state == "unavailable"
     assert await hass.config_entries.async_unload(entry.entry_id)

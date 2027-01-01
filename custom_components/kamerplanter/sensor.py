@@ -297,6 +297,9 @@ async def async_setup_entry(
     # Water balance sensors — discovered dynamically, because a run has a balance
     # only after the backend's next computation.
     known_water_balance: set[str] = set()
+    # Known ones that were not current at some point, such as those of a finished
+    # run. They are added again if they were removed along with their device.
+    lapsed_water_balance: set[str] = set()
     entity_reg = er.async_get(hass)
 
     def _discover_water_balance() -> list[SensorEntity]:
@@ -328,8 +331,21 @@ async def async_setup_entry(
                     "sensor", DOMAIN, sensor.unique_id
                 ):
                     candidates.append(sensor)
-        new = [s for s in candidates if s.unique_id not in known_water_balance]
-        known_water_balance.update(s.unique_id for s in new)
+        current = {sensor.unique_id for sensor in candidates}
+        lapsed_water_balance.update(known_water_balance - current)
+        new = [
+            sensor
+            for sensor in candidates
+            if sensor.unique_id not in known_water_balance
+            or (
+                sensor.unique_id in lapsed_water_balance
+                and not entity_reg.async_get_entity_id(
+                    "sensor", DOMAIN, sensor.unique_id
+                )
+            )
+        ]
+        lapsed_water_balance.difference_update(current)
+        known_water_balance.update(current)
         return new
 
     entities.extend(_discover_water_balance())
@@ -2109,38 +2125,20 @@ class TankNextMaintenanceSensor(KpSensorBase):
         tank = find_tank(self.coordinator.data, self._resource_key)
         return tank if tank and tank.get("_maintenance") is not None else None
 
-    def _next_step(self) -> tuple[datetime | None, dict[str, Any]]:
-        """Return the earliest dated step, else one that was never performed."""
-        steps = (self._find_resource() or {}).get("_maintenance", [])
-        dated = [
-            (due, step)
-            for step in steps
-            if (due := parse_backend_datetime(step.get("next_due")))
-        ]
-        if dated:
-            return min(dated, key=lambda item: item[0])
-        return None, steps[0] if steps else {}
+    @property
+    def _next_step(self) -> dict[str, Any]:
+        return (self._find_resource() or {}).get("_maintenance", {})
 
     @property
     def native_value(self) -> datetime | None:
         """Return the date of the next step."""
-        return self._next_step()[0]
+        return parse_backend_datetime(self._next_step.get("next_due"))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the details of the next step and the steps without a date."""
-        _, step = self._next_step()
-        steps = (self._find_resource() or {}).get("_maintenance", [])
         return {
-            **{
-                name: step.get(name)
-                for name in ("maintenance_type", "status", "days_until", "priority")
-            },
-            "never_performed": [
-                other.get("maintenance_type")
-                for other in steps
-                if other.get("status") == "never_performed"
-            ],
+            name: value for name, value in self._next_step.items() if name != "next_due"
         }
 
 

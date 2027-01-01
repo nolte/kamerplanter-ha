@@ -49,6 +49,8 @@ from .helpers import (
     annotate_tasks_with_names,
     dominant_phase,
     drop_duplicate_care_tasks,
+    maintenance_dates,
+    next_maintenance,
     normalize_maintenance,
     normalize_tasks,
     parse_backend_datetime,
@@ -71,7 +73,8 @@ _PLAN_WEEK_RETRY = timedelta(days=1)
 # How long a route the backend does not have is not asked for again.
 _MISSING_ROUTE_RETRY = timedelta(days=1)
 
-# Budget of a supplementary read, so that it cannot use up that of the update.
+# Budget of a supplementary read. It is shorter than that of an update, so a
+# hanging one is given up and the update goes on without it.
 _OPTIONAL_READ_TIMEOUT = 10
 
 _LOGGER = logging.getLogger(__name__)
@@ -651,6 +654,8 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
         self._fert_lookup: dict[str, str] = {}
         # ``None`` until the tanks were read, so "not read" is not "no tanks".
         self._all_tanks: list[dict[str, Any]] | None = None
+        # The dates of the last due-maintenance answer, as it was sent.
+        self._maintenance_dates: set[tuple[Any, ...]] = set()
 
     def _plan_followers(self) -> list[dict[str, Any]]:
         """Return the primary runs of the previous update."""
@@ -795,8 +800,6 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                     except Exception:  # noqa: BLE001
                         tank["_ha_sensors"] = []
 
-                await self._async_add_tank_monitoring(published_tanks)
-
                 tanks_by_loc: dict[str, list[dict[str, Any]]] = {}
                 for tank in published_tanks:
                     tlk = tank.get("location_key")
@@ -823,14 +826,21 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                 if orphan_tanks:
                     locations.append({TANK_HOLDER_MARKER: True, "_tanks": orphan_tanks})
 
-                self.data_complete = complete
-                return locations
+            # Not within the budget above: the reads before it can use up most of
+            # it, and a hanging read here would then fail the whole update.
+            await self._async_add_tank_monitoring(published_tanks)
+            self.data_complete = complete
+            return locations
 
     async def _async_add_tank_monitoring(self, tanks: list[dict[str, Any]]) -> None:
         """Add ``_alerts`` and ``_maintenance`` to the tanks.
 
         ``None`` means the read failed. Without the backend route the field is
         missing, so that no entity is created for it.
+
+        Only values that are shown are kept, as coarse as they are shown: an
+        alert may carry the age of the solution, which grows with every read, and
+        any difference to the previous data makes all entities update.
         """
         tanks = [tank for tank in tanks if tank.get("key")]
         if not tanks:
@@ -844,11 +854,17 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
                 list,
                 lambda: self.api.async_get_tank_alerts(key),
             )
-            if not self._route_missing("tank alerts"):
-                tank["_alerts"] = alerts
+            if self._route_missing("tank alerts"):
+                return
+            tank["_alerts"] = alerts and [
+                {
+                    name: round(value, 1) if isinstance(value, float) else value
+                    for name, value in alert.items()
+                }
+                for alert in alerts
+            ]
 
         async def read_maintenance() -> None:
-            asked_at = dt_util.utcnow()
             due = await self._async_read_optional(
                 "tank maintenance",
                 "due tank maintenance",
@@ -858,12 +874,16 @@ class KamerplanterLocationCoordinator(KamerplanterCoordinator):
             if self._route_missing("tank maintenance"):
                 return
             if due is not None:
-                normalize_maintenance(due, asked_at, dt_util.utcnow())
+                dates = maintenance_dates(due)
+                normalize_maintenance(due, dt_util.utcnow(), self._maintenance_dates)
+                self._maintenance_dates = dates
             for tank in tanks:
                 tank["_maintenance"] = (
                     None
                     if due is None
-                    else [item for item in due if item.get("tank_key") == tank["key"]]
+                    else next_maintenance(
+                        [item for item in due if item.get("tank_key") == tank["key"]]
+                    )
                 )
 
         await asyncio.gather(read_maintenance(), *(read_alerts(t) for t in tanks))

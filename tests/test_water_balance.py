@@ -238,7 +238,7 @@ async def test_computation_never_ran(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_runs_appear_and_finish(hass: HomeAssistant) -> None:
+async def test_runs_appear_and_finish(hass: HomeAssistant, caplog: Any) -> None:
     """A run without a device gets no sensors; a finished one loses them."""
     day = _day(TODAY, 2.0)
     backend = _backend(
@@ -261,6 +261,13 @@ async def test_runs_appear_and_finish(hass: HomeAssistant) -> None:
     await _poll(hass, entry, "runs", "weather")
     assert _state(hass, entry, DEMAND) is None
     assert _state(hass, entry, "r2_net_demand_mm") is not None
+
+    # Active again, its sensors are back without a reload.
+    backend.rows["planting-runs"][0]["status"] = "active"
+    await _poll(hass, entry, "runs")
+    assert float(_state(hass, entry, DEMAND).state) == 2.0
+    await _poll(hass, entry, "runs", "weather")
+    assert "does not generate unique IDs" not in caplog.text
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

@@ -103,6 +103,9 @@ Die Integration legt Entities für dich an. Du bekommst je einen Satz pro gewäh
 
     Die Menge bezieht sich auf die Fläche des Standorts. Hast du in Kamerplanter keine Fläche eingetragen, gilt sie für 1 m².
 
+!!! info "Später angelegte Runs"
+    Die Sensoren der ersten Tabelle entstehen beim Laden der Integration, mit Ausnahme der Kanäle. Legst du einen Run später an oder aktivierst einen beendeten wieder, lade die Integration unter **Einstellungen** > **Geräte & Dienste** > **Kamerplanter** neu, um sie zu bekommen. Die Sensoren der Kanäle und der Wasserbilanz erscheinen ohne Neuladen.
+
 !!! tip "Run-spezifische Attribute"
     Runs bieten zusätzliche Attribute auf dem `phase_timeline`-Sensor:
 

@@ -103,6 +103,9 @@ The integration creates entities for you. You get one set per selected plant, lo
 
     The volume refers to the area of the location. If you have not entered an area in Kamerplanter, it applies to 1 m².
 
+!!! info "Runs created later"
+    The sensors in the first table are created when the integration loads, except for the channels. If you create a run later or reactivate a finished one, reload the integration under **Settings** > **Devices & Services** > **Kamerplanter** to get them. The sensors of the channels and the water balance appear without a reload.
+
 !!! tip "Run-specific attributes"
     Runs expose extra attributes on the `phase_timeline` sensor:
 

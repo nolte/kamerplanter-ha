@@ -628,26 +628,63 @@ def parse_backend_datetime(value: Any) -> datetime | None:
 
 
 # Backend and Home Assistant clock may differ by this much.
-_CLOCK_TOLERANCE = timedelta(seconds=2)
+_CLOCK_TOLERANCE = timedelta(minutes=5)
+
+
+def maintenance_dates(due: Sequence[Mapping[str, Any]]) -> set[tuple[Any, ...]]:
+    """Return the dates of a due-maintenance answer, each with its schedule."""
+    return {
+        (item.get("tank_key"), item.get("schedule_key"), item.get("next_due"))
+        for item in due
+    }
 
 
 def normalize_maintenance(
-    due: Sequence[MutableMapping[str, Any]], asked_at: datetime, answered_at: datetime
+    due: Sequence[MutableMapping[str, Any]],
+    now: datetime,
+    previous_dates: set[tuple[Any, ...]],
 ) -> None:
     """Mark maintenance that was never performed the same way for every backend.
 
     Such a step has no date (``never_performed``). Backends up to 0.6.1 report
-    the time of the request instead, a date that would move with every update.
+    it as due at the time of the request, a date that moves with every update. A
+    date the previous answer had too (``previous_dates``) is therefore a real one.
     """
     for item in due:
         next_due = parse_backend_datetime(item.get("next_due"))
         if (
             next_due is not None
-            and asked_at - _CLOCK_TOLERANCE
-            <= next_due
-            <= answered_at + _CLOCK_TOLERANCE
+            and item.get("status") == "due_soon"
+            and item.get("days_until") == 0
+            and abs(next_due - now) <= _CLOCK_TOLERANCE
+            and not maintenance_dates([item]) & previous_dates
         ):
             item.update(next_due=None, days_until=None, status="never_performed")
+
+
+def next_maintenance(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Return the step with the earliest date and the types never performed.
+
+    Without any date it is a step that was never performed; empty fields mean
+    that there is no step at all.
+    """
+    step = min(
+        steps,
+        key=lambda s: (
+            parse_backend_datetime(s.get("next_due"))
+            or datetime.max.replace(tzinfo=timezone.utc)
+        ),
+        default={},
+    )
+    fields = ("next_due", "maintenance_type", "status", "days_until", "priority")
+    return {
+        **{name: step.get(name) for name in fields},
+        "never_performed": [
+            other.get("maintenance_type")
+            for other in steps
+            if other.get("status") == "never_performed"
+        ],
+    }
 
 
 def _due_day(due_utc: datetime) -> date:

@@ -262,7 +262,8 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 | `tank_problem` | Backend meldet mindestens eine Warnung. Attribute: `alerts`, `highest_severity` | PROBLEM | `tank["_alerts"]` aus `GET /tanks/{key}/alerts` (ein Request pro Tank) |
 
 - Fehlgeschlagener Read: Feld ist `None`, die Entity ist `unavailable`. Fehlt dem Backend die Route, fehlt das Feld und die Entity wird nicht angelegt; die Route wird erst nach einem Tag erneut angefragt.
-- Wartung ohne Protokoll hat keinen Termin (`never_performed`). Backends bis 0.6.1 melden stattdessen den Zeitpunkt der Anfrage; `normalize_maintenance` gleicht das an.
+- Wartung ohne Protokoll hat keinen Termin (`never_performed`). Backends bis 0.6.1 melden stattdessen den Zeitpunkt der Anfrage; `normalize_maintenance` gleicht das an (`due_soon`, `days_until == 0`, Termin hoechstens 5 Minuten von jetzt und nicht schon in der vorigen Antwort).
+- Gleitkommawerte der Warnungen werden in den Coordinator-Daten auf eine Nachkommastelle gerundet: das Alter der Loesung waechst mit jedem Read und wuerde sonst jeden Poll als Aenderung melden. Aus demselben Grund bleibt von der Wartung nur der naechste Schritt in den Daten.
 - Grenze: Die Warnungen beruhen auf dem zuletzt gespeicherten Tank-Zustand. Ohne Zustand ist die Liste leer und `tank_problem` ist `off`. Die gelesenen Tank-Daten zeigen nicht zuverlaessig, ob ein Zustand existiert: nur eine Befuellung mit gemessenem pH oder EC erzeugt einen, Messungen und Sensor-Sync erzeugen ihn ohne Befuellung.
 
 **Geplante Erweiterungen (wenn TankState-API verfuegbar):**
