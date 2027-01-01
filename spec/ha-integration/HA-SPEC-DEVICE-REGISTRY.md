@@ -244,6 +244,17 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 |----------------|-------------|------|-------------|-------------|-------------|
 | `tank_info` | Zusammenfassung: Name, Typ, letzter Fill, verknuepfte HA-Sensoren | — | — | — | Tank-Daten + `_latest_fill` + `_ha_sensors` |
 | `tank_volume` | Tankvolumen (Kapazitaet) | `L` | MEASUREMENT | VOLUME_STORAGE | `tank["volume_liters"]` |
+| `next_maintenance` | Fruehester Termin der aktiven Wartungsplaene, ueberfaellig = Vergangenheit. Attribute: `maintenance_type`, `status`, `days_until`, `priority`, `never_performed` | — | — | TIMESTAMP | `tank["_maintenance"]` aus `GET /tanks/maintenance/due` (ein Request fuer alle Tanks) |
+
+#### Binary Sensors
+
+| translation_key | Beschreibung | device_class | Datenquelle |
+|----------------|-------------|-------------|-------------|
+| `tank_problem` | Backend meldet mindestens eine Warnung. Attribute: `alerts`, `highest_severity` | PROBLEM | `tank["_alerts"]` aus `GET /tanks/{key}/alerts` (ein Request pro Tank) |
+
+- Fehlgeschlagener Read: Feld ist `None`, die Entity ist `unavailable`. Fehlt dem Backend die Route, fehlt das Feld und die Entity wird nicht angelegt; die Route wird erst nach einem Tag erneut angefragt.
+- Wartung ohne Protokoll hat keinen Termin (`never_performed`). Backends bis 0.6.1 melden stattdessen den Zeitpunkt der Anfrage; `normalize_maintenance` gleicht das an.
+- Grenze: Die Warnungen beruhen auf dem zuletzt gespeicherten Tank-Zustand. Ohne Zustand ist die Liste leer und `tank_problem` ist `off`. Die gelesenen Tank-Daten zeigen nicht zuverlaessig, ob ein Zustand existiert: nur eine Befuellung mit gemessenem pH oder EC erzeugt einen, Messungen und Sensor-Sync erzeugen ihn ohne Befuellung.
 
 **Geplante Erweiterungen (wenn TankState-API verfuegbar):**
 
@@ -263,7 +274,7 @@ Ein `needs_attention`-Sensor existiert auf dem Server-Device nicht (nur pro Pfla
 |-------------|---------|---------|-------------|
 | **PlantCoordinator** | 300s | Plant Instance | sensor (8 + dynamisch), binary_sensor (1) |
 | **RunCoordinator** | 300s | Planting Run | sensor (6 + dynamisch) |
-| **LocationCoordinator** | 300s | Location, Tank | sensor (11 + dynamisch), binary_sensor (1), sensor (2 Tank) |
+| **LocationCoordinator** | 300s | Location, Tank | sensor (11 + dynamisch), binary_sensor (1), sensor (3 Tank), binary_sensor (1 Tank) |
 | **TaskCoordinator** | 300s | Server, Plant Instance, Location | sensor (4: tasks_due_today, tasks_overdue, task_suggestions, next_watering), binary_sensor (`care_overdue` am Server, `needs_attention` pro Pflanze und Standort), calendar (1 tasks), todo (1) |
 
 ---

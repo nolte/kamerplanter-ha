@@ -133,6 +133,14 @@ Die Sensoren ab „Wachstumsphase" gibt es nur für Standorte mit einem aktiven 
 |--------|-----------|-------------|-------------|
 | Tank-Info | `tank_info` | Name des Tanks. Attribute: `last_fill_at`, `fill_age_days`, `last_fill_type`, `volume_liters`, `tank_type` | `Haupttank` |
 | Volumen | `tank_volume` | Fassungsvermögen des Tanks (L) | `45.0` |
+| Naechste Wartung | `next_maintenance` | Frühester Termin aus den aktiven Wartungsplänen des Tanks. Attribute: `maintenance_type`, `status`, `days_until`, `priority`, `never_performed` | `2026-05-05T09:00:00+00:00` |
+
+!!! info "Überfällig und nie durchgeführt"
+    Ist eine Wartung überfällig, liegt der Termin in der Vergangenheit und `status` ist `overdue`.
+
+    Eine Wartung, die noch nie durchgeführt wurde, hat keinen Termin. Das Attribut `never_performed` nennt diese Wartungen, auch wenn eine andere den Zustand bestimmt. Hat keine Wartung einen Termin, ist der Zustand `unknown`.
+
+    Lassen sich die Termine nicht lesen, ist der Sensor `unavailable`.
 
 ---
 
@@ -180,7 +188,15 @@ Die Sensoren ab „Wachstumsphase" gibt es nur für Standorte mit einem aktiven 
 | Pflege ueberfaellig | `care_overdue` | Mindestens eine Aufgabe ist überfällig (Attribut: `overdue_count`) | Task |
 | Erntefreigabe | `harvest_safe` | Ernte unbedenklich (Karenzzeit — Wartezeit vor der Ernte — abgelaufen) | IPM |
 | Schaedlingsalarm | `pest_alert` | Schädlingsdruck `high` oder `critical` | IPM |
+| Problem | `tank_problem` | Kamerplanter meldet mindestens eine Warnung für den Tank | Location |
 | Frostvorhersage | `frost_forecast` | Frostwarnung pro Standort aus der Wettervorhersage | Weather |
+
+!!! info "Was der Problem-Sensor des Tanks zeigt"
+    Attribute: `highest_severity` (`medium`, `high` oder `critical`) und `alerts`, die Liste der Warnungen mit `type`, `severity`, `message` und `value`. Die Warnungen betreffen zum Beispiel pH, EC, Temperatur, Sauerstoff, Füllstand, Algenrisiko und das Alter der Lösung.
+
+    Kamerplanter prüft den zuletzt gespeicherten Zustand des Tanks, keine Live-Werte von Sensoren. Solange kein Zustand gespeichert ist, gibt es keine Warnungen und der Sensor ist `off`. Kamerplanter speichert einen Zustand, wenn du einen erfasst, wenn du eine Befüllung mit gemessenem pH oder EC erfasst oder aus Sensoren, die mit dem Tank verknüpft sind.
+
+    Lassen sich die Warnungen nicht lesen, ist der Sensor `unavailable`. Er meldet dann nicht fälschlich „kein Problem".
 
 !!! info "Frostvorhersage-Zustände und Attribute"
     Der Frost-Sensor ist `on`, wenn innerhalb des Vorhersagehorizonts Frost erwartet wird. Er bleibt `unknown`, wenn das Backend für den Standort keine Vorhersagequelle hat (keine Koordinaten oder Wetter deaktiviert) — statt fälschlich „kein Frost" zu melden. Attribute: `min_temperature`, `expected_date`, `source`.

@@ -223,6 +223,9 @@
       "tank_volume": {
         "name": "Volume"
       },
+      "next_maintenance": {
+        "name": "Next Maintenance"
+      },
       "fill_level": {
         "name": "Fill Level"
       },
@@ -264,6 +267,9 @@
       },
       "care_overdue": {
         "name": "Care Overdue"
+      },
+      "tank_problem": {
+        "name": "Problem"
       },
       "harvest_safe": {
         "name": "Safe to Harvest"

@@ -12,7 +12,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Mapping, MutableMapping, Sequence
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.exceptions import ServiceValidationError
@@ -625,6 +625,29 @@ def parse_backend_datetime(value: Any) -> datetime | None:
         return parsed.astimezone(timezone.utc)
     except (ValueError, OverflowError):
         return None
+
+
+# Backend and Home Assistant clock may differ by this much.
+_CLOCK_TOLERANCE = timedelta(seconds=2)
+
+
+def normalize_maintenance(
+    due: Sequence[MutableMapping[str, Any]], asked_at: datetime, answered_at: datetime
+) -> None:
+    """Mark maintenance that was never performed the same way for every backend.
+
+    Such a step has no date (``never_performed``). Backends up to 0.6.1 report
+    the time of the request instead, a date that would move with every update.
+    """
+    for item in due:
+        next_due = parse_backend_datetime(item.get("next_due"))
+        if (
+            next_due is not None
+            and asked_at - _CLOCK_TOLERANCE
+            <= next_due
+            <= answered_at + _CLOCK_TOLERANCE
+        ):
+            item.update(next_due=None, days_until=None, status="never_performed")
 
 
 def _due_day(due_utc: datetime) -> date:

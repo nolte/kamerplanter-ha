@@ -133,6 +133,14 @@ The sensors from "Growth Phase" onward exist only for locations with an active r
 |--------|-----|------------|---------|
 | Tank Info | `tank_info` | Name of the tank. Attributes: `last_fill_at`, `fill_age_days`, `last_fill_type`, `volume_liters`, `tank_type` | `Main Tank` |
 | Volume | `tank_volume` | Capacity of the tank (L) | `45.0` |
+| Next Maintenance | `next_maintenance` | Earliest date of the tank's active maintenance schedules. Attributes: `maintenance_type`, `status`, `days_until`, `priority`, `never_performed` | `2026-05-05T09:00:00+00:00` |
+
+!!! info "Overdue and never performed"
+    If a maintenance step is overdue, the date is in the past and `status` is `overdue`.
+
+    A step nobody ever performed has no date. The `never_performed` attribute lists these steps, even while another step sets the state. If no step has a date, the state is `unknown`.
+
+    If the dates cannot be read, the sensor is `unavailable`.
 
 ---
 
@@ -180,7 +188,15 @@ The sensors from "Growth Phase" onward exist only for locations with an active r
 | Care Overdue | `care_overdue` | At least one task is overdue (attribute: `overdue_count`) | Task |
 | Safe to Harvest | `harvest_safe` | Harvest safe (waiting period elapsed) | IPM |
 | Pest Alert | `pest_alert` | Pest pressure `high` or `critical` | IPM |
+| Problem | `tank_problem` | Kamerplanter reports at least one alert for the tank | Location |
 | Frost Forecast | `frost_forecast` | Per-site frost warning from the weather forecast | Weather |
+
+!!! info "What the tank problem sensor shows"
+    Attributes: `highest_severity` (`medium`, `high` or `critical`) and `alerts`, the list of alerts with `type`, `severity`, `message` and `value`. The alerts cover, for example, pH, EC, temperature, oxygen, fill level, algae risk and the age of the solution.
+
+    Kamerplanter checks the latest stored state of the tank, not live sensor values. As long as no state is stored, there are no alerts and the sensor is `off`. Kamerplanter stores a state when you record one, when you record a fill with a measured pH or EC, or from sensors linked to the tank.
+
+    If the alerts cannot be read, the sensor is `unavailable`. It then does not misreport "no problem".
 
 !!! info "Frost forecast states and attributes"
     The frost sensor is `on` when frost is expected within the forecast horizon. It stays `unknown` when the backend has no forecast source for the site (no coordinates, or weather disabled) — instead of misreporting "no frost". Attributes: `min_temperature`, `expected_date`, `source`.

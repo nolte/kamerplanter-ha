@@ -428,6 +428,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
       "active_plants": { "name": "Active Plants" },
       "tank_info": { "name": "Tank Info" },
       "tank_volume": { "name": "Volume" },
+      "next_maintenance": { "name": "Next Maintenance" },
       "fill_level": { "name": "Fill Level" },
       "tasks_due_today": { "name": "Tasks Due Today" },
       "tasks_overdue": { "name": "Tasks Overdue" },
@@ -439,6 +440,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
       "care_overdue": { "name": "Care Overdue" },
       "harvest_safe": { "name": "Safe to Harvest" },
       "pest_alert": { "name": "Pest Alert" },
+      "tank_problem": { "name": "Problem" },
       "frost_forecast": { "name": "Frost Forecast" }
     },
     "button": {
@@ -524,6 +526,7 @@ Das Beispiel ist ein Auszug. Die Integration registriert 12 Services: `refresh_d
       "active_plants": { "default": "mdi:flower" },
       "tank_info": { "default": "mdi:barrel" },
       "tank_volume": { "default": "mdi:cup-water" },
+      "next_maintenance": { "default": "mdi:wrench-clock" },
       "fill_level": { "default": "mdi:waves-arrow-up" },
       "tasks_due_today": { "default": "mdi:clipboard-check-outline" },
       "tasks_overdue": { "default": "mdi:clipboard-alert-outline" },
@@ -535,6 +538,7 @@ Das Beispiel ist ein Auszug. Die Integration registriert 12 Services: `refresh_d
       "care_overdue": { "default": "mdi:watering-can-outline" },
       "harvest_safe": { "default": "mdi:fruit-cherries" },
       "pest_alert": { "default": "mdi:bug-check" },
+      "tank_problem": { "default": "mdi:barrel" },
       "frost_forecast": { "default": "mdi:snowflake-alert" }
     },
     "button": {

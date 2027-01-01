@@ -61,7 +61,7 @@ Sechs `DataUpdateCoordinator`-Instanzen, jede mit eigenem Intervall. Der Coordin
 | Coordinator | Daten | Standard-Intervall |
 |-------------|-------|-------------------|
 | **Plant** | Pflanzen, Phasen, Dosierungen | 300s |
-| **Location** | Standorte, Tanks, Füllstände | 300s |
+| **Location** | Standorte, Tanks, Befüllungen, Tank-Warnungen, Tank-Wartung | 300s |
 | **Run** | Pflanzdurchläufe, Run-Status, Pflanzenanzahl | 300s |
 | **Task** | Offene Aufgaben (anstehend und begonnen), auch die überfälligen | 300s |
 | **IPM** (Integrierter Pflanzenschutz) | Schädlingsdruck, Karenz (Wartezeit vor der Ernte), Erntesicherheit | 120s |
@@ -75,7 +75,7 @@ Sechs `DataUpdateCoordinator`-Instanzen, jede mit eigenem Intervall. Der Coordin
 | Datei | Plattform | Entities | Coordinators |
 |-------|-----------|----------|----------------|
 | `sensor.py` | `sensor` | Pflanzen, Runs, Standorte, Tanks, Server | Plant, Location, Run, Task, IPM |
-| `binary_sensor.py` | `binary_sensor` | Attention, Care, Erntefreigabe, Schädlingsalarm, Frost | Task, IPM, Weather |
+| `binary_sensor.py` | `binary_sensor` | Attention, Care, Erntefreigabe, Schädlingsalarm, Tank-Problem, Frost | Task, IPM, Location, Weather |
 | `calendar.py` | `calendar` | Phasen, Aufgaben | Plant, Task |
 | `todo.py` | `todo` | Aufgabenliste | Task |
 | `button.py` | `button` | Refresh All | — |

@@ -722,6 +722,21 @@ class KamerplanterApi:
             json=payload,
         )
 
+    async def async_get_tank_alerts(self, tank_key: str) -> list[dict[str, Any]]:
+        """Fetch the alerts of a tank, computed from its latest stored state.
+
+        Empty without a problem, but also for a tank without a stored state.
+        """
+        return await self._request(
+            "GET", f"{self._tenant_prefix}/tanks/{tank_key}/alerts"
+        )
+
+    async def async_get_due_maintenance(self) -> list[dict[str, Any]]:
+        """Fetch the next date of every active maintenance schedule of all tanks."""
+        return await self._request(
+            "GET", f"{self._tenant_prefix}/tanks/maintenance/due"
+        )
+
     async def async_get_tank_sensors(self, tank_key: str) -> list[dict[str, Any]]:
         """Fetch HA sensor mappings linked to a tank."""
         try:

@@ -168,6 +168,7 @@ def _slugify_key(key: str) -> str:
 |-----|----------------|-------------|------|-------------|
 | `info` | `tank_info` | — | — | — |
 | `volume` | `tank_volume` | VOLUME | `L` | MEASUREMENT |
+| `next_maintenance` | `next_maintenance` | TIMESTAMP | — | — |
 | `fill_level` | `fill_level` | — | `%` | MEASUREMENT |
 | `ec` | `ec_target` | — | `mS/cm` | MEASUREMENT |
 | `ph` | — | — | `pH` | MEASUREMENT |
@@ -192,6 +193,7 @@ def _slugify_key(key: str) -> str:
 | `loc_needs_attention` | `needs_attention` | PROBLEM | — |
 | `harvest_safe` | `harvest_safe` | — | — |
 | `pest_alert` | `pest_alert` | PROBLEM | — |
+| `tank_problem` | `tank_problem` | PROBLEM | — |
 | `frost_forecast` | `frost_forecast` | COLD | — |
 
 Die frueher hier gefuehrte Entity `sensor_offline` (CONNECTIVITY, DIAGNOSTIC) ist entfernt: das Backend liefert keinen Sensor-Health-Status. `__init__.py` loescht einen noch registrierten Eintrag beim Setup aus der Entity Registry.

@@ -223,6 +223,9 @@
       "tank_volume": {
         "name": "Volumen"
       },
+      "next_maintenance": {
+        "name": "Naechste Wartung"
+      },
       "fill_level": {
         "name": "Fuellstand"
       },
@@ -264,6 +267,9 @@
       },
       "care_overdue": {
         "name": "Pflege ueberfaellig"
+      },
+      "tank_problem": {
+        "name": "Problem"
       },
       "harvest_safe": {
         "name": "Erntefreigabe"

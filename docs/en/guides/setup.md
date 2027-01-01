@@ -113,7 +113,7 @@ Configurable under **Settings** > **Integrations** > **Kamerplanter** > **Config
 | Coordinator | Default | Minimum | Data |
 |-------------|---------|---------|------|
 | **Plant** | 300s | 120s | Plants, phases, dosages (also drives the Run coordinator) |
-| **Location** | 300s | 120s | Locations, tanks, fill levels |
+| **Location** | 300s | 120s | Locations, tanks, fills, tank alerts, tank maintenance |
 | **Task** | 300s | 120s | Open tasks (pending and started), including the overdue ones |
 | **IPM** (Integrated Pest Management) | 120s | 60s | Pest pressure, waiting period, harvest safety |
 | **Weather** | 1800s | 600s | Per-site frost forecast |

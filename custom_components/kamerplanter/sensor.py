@@ -30,6 +30,7 @@ from .entity import (
     KamerplanterEntity,
     _slugify_key,
     find_by_key,
+    find_tank,
     location_device_info,
     plant_device_info,
     run_device_info,
@@ -416,6 +417,11 @@ async def async_setup_entry(
                 entities.append(
                     TankVolumeSensor(loc_coord, entry, tank_key, loc_key, t_dev)
                 )
+                # Missing when the backend has no route for it
+                if "_maintenance" in tank:
+                    entities.append(
+                        TankNextMaintenanceSensor(loc_coord, entry, tank_key, t_dev)
+                    )
 
     # --- Task / care notification sensors (REQ-030) ---
     srv_dev = server_device_info(entry)
@@ -1899,6 +1905,61 @@ class TankVolumeSensor(KpSensorBase):
             return
         self._attr_native_value = tank.get("volume_liters")
         self.async_write_ha_state()
+
+
+class TankNextMaintenanceSensor(KpSensorBase):
+    """Earliest date of a tank's active maintenance schedules, past if overdue.
+
+    Unknown without a schedule that has a date, unavailable when the dates
+    cannot be read.
+    """
+
+    _attr_translation_key = "next_maintenance"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(
+        self, coordinator: Any, entry: ConfigEntry, key: str, dev: DeviceInfo
+    ) -> None:
+        super().__init__(coordinator, entry, key, "next_maintenance", dev)
+
+    def _find_resource(self) -> dict[str, Any] | None:
+        """Return the tank while its maintenance is known."""
+        tank = find_tank(self.coordinator.data, self._resource_key)
+        return tank if tank and tank.get("_maintenance") is not None else None
+
+    def _next_step(self) -> tuple[datetime | None, dict[str, Any]]:
+        """Return the earliest dated step, else one that was never performed."""
+        steps = (self._find_resource() or {}).get("_maintenance", [])
+        dated = [
+            (due, step)
+            for step in steps
+            if (due := parse_backend_datetime(step.get("next_due")))
+        ]
+        if dated:
+            return min(dated, key=lambda item: item[0])
+        return None, steps[0] if steps else {}
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the date of the next step."""
+        return self._next_step()[0]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the details of the next step and the steps without a date."""
+        _, step = self._next_step()
+        steps = (self._find_resource() or {}).get("_maintenance", [])
+        return {
+            **{
+                name: step.get(name)
+                for name in ("maintenance_type", "status", "days_until", "priority")
+            },
+            "never_performed": [
+                other.get("maintenance_type")
+                for other in steps
+                if other.get("status") == "never_performed"
+            ],
+        }
 
 
 # --- Task / care notification sensors (REQ-030) ---
