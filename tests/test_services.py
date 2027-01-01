@@ -996,9 +996,14 @@ async def test_plant_target_with_foreign_identifiers(hass) -> None:
     request = await _setup_http(hass)
     targets = _register_devices(hass)
     devices = dr.async_get(hass)
+    device_id = targets["device"]["device_id"]
     devices.async_update_device(
-        targets["device"]["device_id"],
-        merge_identifiers={("other", "a", "b"), ("single",)},
+        device_id,
+        new_identifiers={
+            *devices.async_get(device_id).identifiers,
+            ("other", "a", "b"),
+            ("single",),
+        },
     )
     (entry,) = hass.config_entries.async_entries(DOMAIN)
     foreign = devices.async_get_or_create(
