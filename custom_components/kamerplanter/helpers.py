@@ -230,7 +230,12 @@ def dominant_phase(run: Mapping[str, Any]) -> str | None:
 def run_timeline_rows(
     run: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], int | None]:
-    """Return the phase rows of a run's timeline and the index of the current one.
+    """Return the phase rows of one species of a run and the index of the current one.
+
+    The backend returns a timeline per species. Each species has a cycle of its
+    own, so only the rows of the species in the current phase belong together.
+    Without a current row it is the last species that completed a phase, else the
+    first one.
 
     The backend builds the timeline from one plant per species, which may be in
     another phase than most plants. The row of the dominant phase is then the
@@ -238,48 +243,52 @@ def run_timeline_rows(
     projected. ``None`` when no row is current or the timeline lacks the
     dominant phase.
     """
-    rows: list[dict[str, Any]] = []
-    species_of: list[int] = []
-    for number, species in enumerate(run.get("_timeline") or []):
-        for row in species.get("phases", []):
-            rows.append(row)
-            species_of.append(number)
-
+    timelines = [species.get("phases") or [] for species in run.get("_timeline") or []]
     phase = dominant_phase(run)
     candidates = [
-        i
+        (rows, i)
+        for rows in timelines
         for i, row in enumerate(rows)
         if (phase_names_match(row.get("phase_name"), phase) if phase else True)
     ]
-    current = next((i for i in candidates if rows[i].get("status") == "current"), None)
-    if current is not None or not phase or not candidates:
-        return rows, current
+    for rows, i in candidates:
+        if rows[i].get("status") == "current":
+            return list(rows), i
+    if not phase or not candidates:
+        completed = [
+            rows
+            for rows in timelines
+            if any(row.get("status") == "completed" for row in rows)
+        ]
+        shown = completed[-1:] or timelines[:1]
+        return list(shown[0]) if shown else [], None
 
     # Prefer a species whose plant was in the phase: its row has a start date.
-    current = next(
-        (i for i in candidates if rows[i].get("actual_entered_at")), candidates[0]
+    rows, current = next(
+        ((rows, i) for rows, i in candidates if rows[i].get("actual_entered_at")),
+        candidates[0],
     )
-    for i, row in enumerate(rows):
-        if species_of[i] != species_of[current]:
-            continue
-        if i < current:
-            rows[i] = {**row, "status": "completed", "projected_start": None}
-        elif i == current:
-            rows[i] = {
-                **row,
-                "status": "current",
-                "actual_duration_days": None,
-                "projected_start": None,
-            }
-        else:
-            # Dates only the faster plant has reached.
-            rows[i] = {
-                **row,
-                "status": "projected",
-                "actual_entered_at": None,
-                "actual_duration_days": None,
-            }
-    return rows, current
+    completed_rows = [
+        {**row, "status": "completed", "projected_start": None}
+        for row in rows[:current]
+    ]
+    current_row = {
+        **rows[current],
+        "status": "current",
+        "actual_duration_days": None,
+        "projected_start": None,
+    }
+    # Without the dates only the faster plant has reached.
+    projected_rows = [
+        {
+            **row,
+            "status": "projected",
+            "actual_entered_at": None,
+            "actual_duration_days": None,
+        }
+        for row in rows[current + 1 :]
+    ]
+    return [*completed_rows, current_row, *projected_rows], current
 
 
 def phase_entry_weeks(entry: Mapping[str, Any]) -> int:
