@@ -66,6 +66,30 @@ UNKNOWN_ROUTE = {"detail": "Not Found"}
 Answer = tuple[int, Any]
 
 
+class Response:
+    """What the API client uses of an aiohttp response and its context manager.
+
+    No mocks: a test may send thousands of requests within a real timeout.
+    """
+
+    def __init__(self, status: int, body: Any) -> None:
+        self.status = status
+        self._body = body
+
+    async def __aenter__(self) -> Response:
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        return None
+
+    async def json(self, *, content_type: str | None = "application/json") -> Any:
+        return self._body
+
+    def raise_for_status(self) -> None:
+        if self.status >= 400:
+            raise ClientResponseError(MagicMock(), (), status=self.status)
+
+
 class Backend:
     """A minimal backend behind an aiohttp-like session.
 
@@ -96,22 +120,13 @@ class Backend:
             return 200, [dict(row) for row in page]
         return 404, {"error_code": "ENTITY_NOT_FOUND", "message": "not found"}
 
-    def request(self, method: str, url: str, **kwargs: Any) -> MagicMock:
+    def request(self, method: str, url: str, **kwargs: Any) -> Response:
         params = kwargs.get("params") or {}
         path = urlsplit(url).path
         status, body = self._answer(path, params)
         self.requests.append((path.removeprefix(PREFIX), params))
         self.on_request()
-        response = MagicMock(status=status)
-        response.json = AsyncMock(return_value=body)
-        if status >= 400:
-            response.raise_for_status.side_effect = ClientResponseError(
-                MagicMock(), (), status=status
-            )
-        context = MagicMock()
-        context.__aenter__ = AsyncMock(return_value=response)
-        context.__aexit__ = AsyncMock(return_value=None)
-        return context
+        return Response(status, body)
 
     def offsets(self, name: str) -> list[int]:
         return [p.get("offset", 0) for n, p in self.requests if n == name]
@@ -253,6 +268,9 @@ async def test_all_active_plants_reach_the_coordinator(hass: HomeAssistant) -> N
 async def test_coordinator_reports_truncation(
     hass: HomeAssistant, cls: type, collection: str
 ) -> None:
+    # asyncio's debug mode stores a stack trace for every task, and each row starts
+    # at least one: that alone could take longer than the coordinator's timeout.
+    hass.loop.set_debug(False)
     # Removed / finished rows skip the enrichment and keep this test fast.
     rows = [
         {**row, "removed_on": "2026-01-01", "status": "completed"}
